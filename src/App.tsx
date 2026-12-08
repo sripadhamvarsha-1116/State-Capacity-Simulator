@@ -623,7 +623,7 @@ export default function App() {
     </dialog>
     <dialog ref={panel} aria-label={done ? 'Term results' : 'Governance policies'} className={`fixed inset-0 m-auto max-h-[calc(100dvh-16px)] w-[calc(100%-16px)] overflow-y-auto rounded-xl border-4 border-[#171c14] text-[#192c26] shadow-[8px_8px_0_#11150f,0_12px_40px_#0009] backdrop:bg-black/70 ${done ? 'max-w-[1120px] bg-[#17251f]' : 'max-w-[1000px] bg-[#f6edda]'}`}>
       <main className="mx-auto px-4 pt-4 pb-5 sm:px-6">
-        <div className="mb-3 flex justify-end"><button type="button" autoFocus onClick={() => panel.current?.close()} className="min-h-11 rounded-lg border-2 border-[#674925] bg-[#ffe091] px-4 font-game text-sm text-[#3a280e]">Close <span aria-hidden="true">×</span></button></div>
+        <div className="mb-3 flex justify-end"><button type="button" autoFocus onClick={() => panel.current?.close()} className="min-h-11 border-4 border-[#171c14] bg-[#ffd465] px-4 font-game text-sm text-[#3a280e] shadow-[4px_4px_0_#11150f] hover:translate-x-px hover:translate-y-px hover:shadow-[2px_2px_0_#11150f]">Close <span aria-hidden="true">×</span></button></div>
         {done && <section aria-labelledby="results-heading" className="overflow-hidden border-4 border-[#11150f] bg-[#263a2d] text-[#fff3dd] shadow-[inset_0_0_0_3px_#536345]">
           <div className="border-b-4 border-[#11150f] bg-[#3f533b] px-5 py-5 sm:px-8">
             <p className="font-mono text-xs font-bold tracking-[.22em] text-[#ffd465] uppercase">Term complete · final transmission</p>
@@ -661,8 +661,9 @@ export default function App() {
               ['FINAL CAPACITY', `${finalScore}/100`, '#ffd465'],
             ].map(([label, value, color]) => <div key={label} className="border-2 border-[#536345] bg-[#17251f] p-3 shadow-[3px_3px_0_#11150f]"><p className="font-mono text-[9px] leading-tight text-[#91b58b]">{label}</p><p className="mt-2 break-words font-game text-xl leading-none" style={{ color }}>{value}</p></div>)}
           </div>
+          {done && <div className="px-4 pb-5 sm:px-6"><button type="button" onClick={restartTerm} className="flex min-h-12 w-full items-center justify-between border-4 border-[#11150f] bg-[#ffd465] px-5 font-game text-lg text-[#362009] shadow-[5px_5px_0_#11150f] hover:translate-x-px hover:translate-y-px hover:shadow-[3px_3px_0_#11150f]"><span>Start a new term</span><span aria-hidden="true">→</span></button></div>}
         </section>}
-        <section className="relative isolate overflow-hidden rounded-2xl bg-[#184a3e] px-6 py-7 text-[#fffdf3] sm:px-9 sm:py-8">
+        {!done && <><section className="relative isolate overflow-hidden rounded-2xl bg-[#184a3e] px-6 py-7 text-[#fffdf3] sm:px-9 sm:py-8">
           <Illustration /><div className="relative max-w-[570px] md:max-w-[56%]"><p className="text-sm font-bold tracking-[.16em] text-[#f0ce91] uppercase">The ruler’s desk</p>
             <h1 className="mt-2 font-display text-4xl leading-[1.08] sm:text-5xl">{done ? 'Your term in review' : 'Build a stronger state.'}</h1>
             <p className="mt-3 max-w-[480px] text-sm leading-relaxed text-[#e1eee5] sm:text-base">{done ? 'Your final score averages the state capacity you achieved across all three rounds.' : 'You’ve inherited a small nation. Balance the books and build state capacity over three rounds.'}</p></div>
@@ -693,6 +694,7 @@ export default function App() {
           </aside>
         </div>
         <footer className="mt-5 flex flex-wrap justify-between gap-2 border-t border-[#dbdfd5] pt-3 text-sm text-[#4f6157]"><span>State CapaCity · A three-round governance simulation</span><span>Progress is kept for this session only.</span></footer>
+        </>}
       </main>
     </dialog>
     <dialog ref={revenuePanel} aria-label="Revenue policy" className="fixed inset-x-0 top-3 mx-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[640px] overflow-y-auto rounded-xl border-2 border-[#272111] bg-[#f6edda] text-[#192c26] shadow-[0_12px_40px_#0009] backdrop:bg-black/55">

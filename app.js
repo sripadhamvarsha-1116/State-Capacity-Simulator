@@ -74,7 +74,7 @@ const seasonNames = ['Spring', 'Summer', 'Autumn', 'Winter'];
  * @param {HTMLElement} viewport
  * @param {HTMLCanvasElement} canvas
  * @param {() => void} onFirstRender
- * @returns {Promise<{setZoom: (zoom: number) => void, setDisaster: (destroyed: boolean, flooded: boolean, cracked: boolean) => void, setEconomy: (taxRate: number, savings: readonly number[]) => void, setServiceHappiness: (bonus: number) => void, hoverHouseAt: (clientX: number, clientY: number) => void, clearHouseHover: () => void, panByPixels: (deltaX: number, deltaY: number, viewportWidth: number, viewportHeight: number) => void, dispose: () => void} | null>}
+ * @returns {Promise<{setZoom: (zoom: number) => void, setDisasterCount: (count: number) => void, setEconomy: (taxRate: number, savings: readonly number[]) => void, setServiceHappiness: (bonus: number) => void, hoverHouseAt: (clientX: number, clientY: number) => void, clearHouseHover: () => void, panByPixels: (deltaX: number, deltaY: number, viewportWidth: number, viewportHeight: number) => void, dispose: () => void} | null>}
  */
 export async function setupCityScene(viewport, canvas, onFirstRender = () => {}) {
   let renderer;
@@ -107,7 +107,7 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
   let householdTaxRate = 25;
   let householdSavings = initialHouseholdSavings;
   let serviceHappiness = 0;
-  let housesDestroyed = false;
+  let disasterCount = 0;
   const houseLabel = document.createElement('div');
   houseLabel.className = 'house-economy-label';
   houseLabel.style.display = 'none';
@@ -134,7 +134,7 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
     if (!rect.width || !rect.height) return;
     const { house, roofHeight, houseIndex } = hoveredHousehold;
     const netWorth = householdSavings[houseIndex];
-    const damaged = housesDestroyed;
+    const damaged = disasterCount >= 1;
     const labelHeight = damaged ? house.scale.y * 1.9 : roofHeight;
     const position = new THREE.Vector3(house.position.x, labelHeight, house.position.z).project(camera);
     const visible = Math.abs(position.x) <= 1 && Math.abs(position.y) <= 1 && Math.abs(position.z) <= 1;
@@ -542,17 +542,16 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
         serviceHappiness = bonus;
         updateHouseLabel();
       },
-      setDisaster(destroyed, flooded, cracked) {
-        if (housesDestroyed === destroyed && floodwater.visible === flooded && groundCrack.visible === cracked) return;
-        housesDestroyed = destroyed;
+      setDisasterCount(count) {
+        if (disasterCount === count) return;
+        disasterCount = count;
         for (const { house, rubble } of households.values()) {
-          house.visible = !destroyed;
-          rubble.visible = destroyed;
+          house.visible = count === 0;
+          rubble.visible = count >= 1;
         }
-        floodwater.visible = flooded;
-        groundCrack.visible = cracked;
+        floodwater.visible = count >= 2;
+        groundCrack.visible = count >= 3;
         hoveredHousehold = null;
-        updateHouseLabel();
         resizeScene();
       },
       hoverHouseAt(clientX, clientY) {

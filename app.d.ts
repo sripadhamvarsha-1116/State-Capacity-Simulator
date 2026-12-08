@@ -6,6 +6,8 @@ export type CitySceneController = {
   setServiceHappiness: (bonus: number) => void
   setEconomy: (taxRate: number, savings: readonly number[]) => void
   panByPixels: (deltaX: number, deltaY: number, viewportWidth: number, viewportHeight: number) => void
+  setServices: (ids: readonly string[]) => void
+  setStaff: (policeOfficers: number, censusOfficials: number) => void
   dispose: () => void
 }
 

@@ -74,7 +74,7 @@ const seasonNames = ['Spring', 'Summer', 'Autumn', 'Winter'];
  * @param {HTMLElement} viewport
  * @param {HTMLCanvasElement} canvas
  * @param {() => void} onFirstRender
- * @returns {Promise<{setZoom: (zoom: number) => void, setDisaster: (destroyed: boolean, flooded: boolean, cracked: boolean) => void, setEconomy: (taxRate: number, savings: readonly number[]) => void, setServiceHappiness: (bonus: number) => void, hoverHouseAt: (clientX: number, clientY: number) => void, clearHouseHover: () => void, panByPixels: (deltaX: number, deltaY: number, viewportWidth: number, viewportHeight: number) => void, dispose: () => void} | null>}
+ * @returns {Promise<{setZoom: (zoom: number) => void, setDisaster: (destroyed: boolean, flooded: boolean, cracked: boolean) => void, setEconomy: (taxRate: number, savings: readonly number[]) => void, setServiceHappiness: (bonus: number) => void, hoverHouseAt: (clientX: number, clientY: number) => void, clearHouseHover: () => void, panByPixels: (deltaX: number, deltaY: number, viewportWidth: number, viewportHeight: number) => void, setServices: (ids: readonly string[]) => void, dispose: () => void} | null>}
  */
 export async function setupCityScene(viewport, canvas, onFirstRender = () => {}) {
   let renderer;
@@ -92,6 +92,9 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
   renderer.toneMappingExposure = 1.15;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Static scene: redraw the shadow map only when something that casts shadows changes.
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color('#94d2f3');
@@ -108,6 +111,25 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
   let householdSavings = initialHouseholdSavings;
   let serviceHappiness = 0;
   let housesDestroyed = false;
+  let animationFrame = 0;
+  let removeBubbles = () => {};
+  let lastFrameTime = 0;
+  const animatedReveals = [];
+  const walkers = [];
+  // Keeps the camera over the town. The allowed area shrinks as you zoom out,
+  // so you can never scroll off into empty sky.
+  const clampCameraTarget = () => {
+    const t = (camera.zoom - 0.65) / (2.6 - 0.65);
+    const limitX = 10 + 20 * t;
+    const limitZ = 8 + 16 * t;
+    const nextX = THREE.MathUtils.clamp(cameraTarget.x, -limitX, limitX);
+    const nextZ = THREE.MathUtils.clamp(cameraTarget.z, -limitZ, limitZ);
+    if (nextX === cameraTarget.x && nextZ === cameraTarget.z) return;
+    const offset = new THREE.Vector3(nextX - cameraTarget.x, 0, nextZ - cameraTarget.z);
+    cameraTarget.add(offset);
+    camera.position.add(offset);
+    camera.lookAt(cameraTarget);
+  };
   const houseLabel = document.createElement('div');
   houseLabel.className = 'house-economy-label';
   houseLabel.style.display = 'none';
@@ -281,12 +303,16 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
       [20, 1.8], [11, 3.05], [1, -3.15], [-8, -1.05], [-16, -6.2], [-24, -5.4],
     ], new THREE.MeshStandardMaterial({ color: '#392820', roughness: 1 }), 0.38);
 
+    // Measure the house model once instead of once per clone.
+    const houseBounds = new THREE.Box3().setFromObject(models.house);
     const addCountrysideHouse = ({ x, z, scale = 1, rotation = 0 }) => {
       const house = models.house.clone(true);
-      house.scale.setScalar(scale);
       house.rotation.y = rotation;
-      const bounds = new THREE.Box3().setFromObject(house);
+      const bounds = { min: { y: houseBounds.min.y * scale }, max: { y: houseBounds.max.y * scale } };
       house.position.set(x, -bounds.min.y, z);
+      // Houses grow in one after another, rippling out from the town centre.
+      house.scale.setScalar(0.001);
+      animatedReveals.push({ object: house, scale, delay: Math.hypot(x, z) * 14, baseY: -bounds.min.y });
 
       const houseIndex = households.size;
       const rubble = rubbleModel.clone(true);
@@ -302,6 +328,539 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
     housePlacements.forEach(([x,z,scale,rotation]) => addCountrysideHouse({x,z,scale,rotation}));
 
     viewport.appendChild(houseLabel);
+
+    // ---- Villagers walking around town ----
+    const groundTop = new THREE.Box3().setFromObject(models.grass).max.y;
+    const villagers = new THREE.Group();
+    villagers.name = 'villagers';
+    scene.add(villagers);
+    const bodyGeometry = new THREE.CylinderGeometry(0.28, 0.4, 1.05, 7);
+    const headGeometry = new THREE.SphereGeometry(0.27, 8, 6);
+    const legGeometry = new THREE.BoxGeometry(0.16, 0.5, 0.16);
+    const skinTones = ['#f1c7a0', '#d9a273', '#a86d45', '#7a4b2c'].map(color => new THREE.MeshLambertMaterial({ color }));
+    const clothing = ['#9c3d2e', '#5a9cc0', '#5f7a3a', '#c99a3b', '#b5703a', '#8a6a4a', '#3f6e66'].map(color => new THREE.MeshLambertMaterial({ color }));
+    const trousers = new THREE.MeshLambertMaterial({ color: '#3b3128' });
+
+    // Walkways: lanes between the house columns plus the main roads. Each edge is a
+    // polyline; the centre detours around the town hall and plaza.
+    const laneX = [-27.5, -20, -12, 12, 20, 27.5];
+    const nodes = new Map();
+    const node = (x, z) => {
+      const key = `${x},${z}`;
+      if (!nodes.has(key)) nodes.set(key, { x, z, edges: [] });
+      return nodes.get(key);
+    };
+    const connect = (a, b, via = []) => {
+      const points = [a, ...via.map(([x, z]) => ({ x, z })), b];
+      a.edges.push({ to: b, points });
+      b.edges.push({ to: a, points: [...points].reverse() });
+    };
+    for (const x of laneX) {
+      connect(node(x, -24), node(x, 0));
+      connect(node(x, 0), node(x, 24));
+    }
+    for (let i = 0; i < laneX.length - 1; i += 1) {
+      const [a, b] = [laneX[i], laneX[i + 1]];
+      if (a < 0 && b > 0) {
+        // Around the plaza instead of through the hall in the middle.
+        connect(node(a, 0), node(b, 0), [[-6, 0], [-6, -6], [6, -6], [6, 0]]);
+        connect(node(a, 0), node(b, 0), [[-6, 0], [-6, 6.6], [-3.4, 13], [3.4, 13], [6, 6.6], [6, 0]]);
+        connect(node(a, -24), node(b, -24), [[0, -24]]);
+        connect(node(a, 24), node(b, 24), [[0, 24]]);
+      } else {
+        connect(node(a, -24), node(b, -24));
+        connect(node(a, 24), node(b, 24));
+        connect(node(a, 0), node(b, 0));
+      }
+    }
+    const nodeList = [...nodes.values()];
+    let seed = 7;
+    const random = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    const policeBlue = new THREE.MeshLambertMaterial({ color: '#1f2f5c' });
+    const badgeGold = new THREE.MeshLambertMaterial({ color: '#e3bd4a' });
+    const censusPurple = new THREE.MeshLambertMaterial({ color: '#6b3fa0' });
+    const paper = new THREE.MeshLambertMaterial({ color: '#f7f3e6' });
+    const clipboardBrown = new THREE.MeshLambertMaterial({ color: '#8a5a2b' });
+    const hatGeometry = new THREE.CylinderGeometry(0.2, 0.24, 0.32, 8);
+    const brimGeometry = new THREE.CylinderGeometry(0.34, 0.34, 0.05, 10);
+    const smallBox = new THREE.BoxGeometry(1, 1, 1);
+    // role: undefined for townspeople, 'police' for officers, 'census' for census officials.
+    const makeVillager = (index, role) => {
+      const person = new THREE.Group();
+      const shirt = role === 'police' ? policeBlue : role === 'census' ? censusPurple : clothing[index % clothing.length];
+      const body = new THREE.Mesh(bodyGeometry, shirt);
+      body.position.y = 1.0;
+      const head = new THREE.Mesh(headGeometry, skinTones[(index * 3) % skinTones.length]);
+      head.position.y = 1.78;
+      const leftLeg = new THREE.Mesh(legGeometry, trousers);
+      const rightLeg = new THREE.Mesh(legGeometry, trousers);
+      leftLeg.position.set(-0.13, 0.25, 0);
+      rightLeg.position.set(0.13, 0.25, 0);
+      person.add(body, head, leftLeg, rightLeg);
+      if (role === 'police') {
+        // Tall navy hat with a brim and a gold badge.
+        const hat = new THREE.Mesh(hatGeometry, policeBlue);
+        hat.position.y = 2.08;
+        const brim = new THREE.Mesh(brimGeometry, policeBlue);
+        brim.position.y = 1.94;
+        const badge = new THREE.Mesh(smallBox, badgeGold);
+        badge.scale.set(0.14, 0.14, 0.04);
+        badge.position.set(0.12, 1.22, 0.33);
+        person.add(hat, brim, badge);
+      } else if (role === 'census') {
+        // Flat cap and a clipboard held out in front.
+        const cap = new THREE.Mesh(brimGeometry, censusPurple);
+        cap.scale.set(0.9, 2.2, 0.9);
+        cap.position.y = 2.0;
+        const board = new THREE.Mesh(smallBox, clipboardBrown);
+        board.scale.set(0.42, 0.52, 0.04);
+        board.position.set(0.18, 1.05, 0.42);
+        board.rotation.x = -0.5;
+        const sheet = new THREE.Mesh(smallBox, paper);
+        sheet.scale.set(0.34, 0.42, 0.02);
+        sheet.position.set(0.18, 1.07, 0.445);
+        sheet.rotation.x = -0.5;
+        person.add(cap, board, sheet);
+      }
+      person.scale.setScalar(role ? 1 : 0.85 + random() * 0.25);
+      villagers.add(person);
+      const start = nodeList[Math.floor(random() * nodeList.length)];
+      const walker = {
+        person, leftLeg, rightLeg, body, role,
+        speed: 1.4 + random() * 1.1,
+        lane: (random() - 0.5) * 1.6,
+        phase: random() * Math.PI * 2,
+        pause: random() * 2,
+        from: start,
+        points: [],
+        segment: 0,
+        progress: 0,
+      };
+      const chooseEdge = () => {
+        const options = walker.from.edges.filter(edge => edge.to !== walker.previous);
+        const edge = (options.length ? options : walker.from.edges)[Math.floor(random() * (options.length || walker.from.edges.length))];
+        walker.previous = walker.from;
+        walker.points = edge.points;
+        walker.next = edge.to;
+        walker.segment = 0;
+        walker.progress = 0;
+      };
+      walker.chooseEdge = chooseEdge;
+      chooseEdge();
+      // Start somewhere along the first edge so people don't all begin on corners.
+      walker.progress = random();
+      walkers.push(walker);
+    };
+    for (let index = 0; index < 26; index += 1) makeVillager(index);
+
+    // Police officers and census officials hired in the game walk the streets too.
+    const staff = { police: [], census: [] };
+    const setStaffCount = (role, count) => {
+      const list = staff[role];
+      while (list.length < count) {
+        makeVillager(walkers.length, role);
+        list.push(walkers[walkers.length - 1]);
+      }
+      while (list.length > count) {
+        const walker = list.pop();
+        villagers.remove(walker.person);
+        walkers.splice(walkers.indexOf(walker), 1);
+      }
+    };
+
+    // ---- Funded public services appear as real things in town ----
+    // Pixel-art textures so new buildings match the blocky 8-bit look of the houses:
+    // a tiny canvas per material, coloured pixel by pixel and drawn with no smoothing.
+    const pixelTexture = (hex, pattern) => {
+      const size = 16;
+      const canvasEl = document.createElement('canvas');
+      canvasEl.width = canvasEl.height = size;
+      const ctx = canvasEl.getContext('2d');
+      const base = new THREE.Color(hex);
+      let n = hex.length * 97 + pattern.length * 13;
+      const noise = () => { n = (n * 9301 + 49297) % 233280; return n / 233280; };
+      for (let y = 0; y < size; y += 1) {
+        for (let x = 0; x < size; x += 1) {
+          let shade = 0.9 + noise() * 0.2;
+          if (pattern === 'brick') {
+            const row = Math.floor(y / 4);
+            const mortar = y % 4 === 3 || (x + (row % 2) * 4) % 8 === 7;
+            if (mortar) shade = 1.35;
+          } else if (pattern === 'plank') {
+            if (y % 4 === 3) shade = 0.7;
+            if ((x + Math.floor(y / 4) * 5) % 11 === 0) shade *= 0.85;
+          } else if (pattern === 'shingle') {
+            const row = Math.floor(y / 3);
+            if (y % 3 === 2 || (x + (row % 2) * 2) % 4 === 3) shade = 0.72;
+          } else if (pattern === 'stone') {
+            const row = Math.floor(y / 5);
+            if (y % 5 === 4 || (x + (row % 2) * 3) % 6 === 5) shade = 0.75;
+          } else if (pattern === 'leaf') {
+            shade = 0.75 + noise() * 0.5;
+          }
+          const c = base.clone().multiplyScalar(shade);
+          ctx.fillStyle = `#${c.getHexString()}`;
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+      const texture = new THREE.CanvasTexture(canvasEl);
+      texture.magFilter = THREE.NearestFilter;
+      texture.minFilter = THREE.NearestFilter;
+      texture.generateMipmaps = false;
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    };
+    const lambert = (color, pattern = 'noise', extra = {}) => new THREE.MeshLambertMaterial({ map: pixelTexture(color, pattern), ...extra });
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const pyramid = new THREE.ConeGeometry(0.71, 1, 4);
+    pyramid.rotateY(Math.PI / 4);
+    // Gabled roof (triangular prism) like the houses': 1 x 1 x 1, base at y = -0.5.
+    const gable = new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-0.5, -0.5), new THREE.Vector2(0.5, -0.5), new THREE.Vector2(0, 0.5)]), { depth: 1, bevelEnabled: false });
+    gable.translate(0, 0, -0.5);
+    const serviceMats = {
+      plaster: lambert('#e8dcc2', 'plank'), brick: lambert('#b5654a', 'brick'), stone: lambert('#a9a39a', 'stone'), wood: lambert('#7a5236', 'plank'),
+      roofRed: lambert('#9c3f2b', 'shingle'), roofBlue: lambert('#3f5f86', 'shingle'), roofGreen: lambert('#4f6f3c', 'shingle'), slate: lambert('#55585e', 'shingle'),
+      glass: lambert('#9fc6d6'), door: lambert('#5a3a24', 'plank'), white: lambert('#e9e3d3', 'plank'), red: lambert('#c8322b'),
+      gold: lambert('#d9b44a'), water: lambert('#5aa8c4'), leaf: lambert('#4f8a3c', 'leaf'), leafDark: lambert('#3d6e30', 'leaf'),
+      paving: lambert('#cbbfa6', 'stone'), flowerA: lambert('#e2574c'), flowerB: lambert('#f2c14e'), flowerC: lambert('#b07cd6'),
+      bookColors: ['#b8402f', '#2f6aa1', '#3c8a4e', '#d8a837', '#7b4aa0', '#e07b39'].map(c => lambert(c)),
+    };
+    // Compile the building material's shader now (while the map loads) so funding the
+    // first service doesn't cause a hitch.
+    const warmup = new THREE.Mesh(box, serviceMats.brick);
+    scene.add(warmup);
+    renderer.compile(scene, camera);
+    scene.remove(warmup);
+    const part = (group, geometry, material, [x, y, z], [sx, sy, sz] = [1, 1, 1], rotationY = 0) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.position.set(x, y, z);
+      mesh.scale.set(sx, sy, sz);
+      mesh.rotation.y = rotationY;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      return mesh;
+    };
+    // A simple building: walls, pyramid roof, door and windows on the front (+z) face.
+    const building = (group, { w, d, h, walls, roof, roofH = 1.6, y = 0 }) => {
+      part(group, box, walls, [0, y + h / 2, 0], [w, h, d]);
+      part(group, gable, roof, [0, y + h + roofH / 2, 0], [w * 1.12, roofH, d * 1.12]);
+      part(group, box, serviceMats.door, [0, y + 0.75, d / 2 + 0.03], [0.8, 1.5, 0.08]);
+      for (const wx of [-w / 3, w / 3]) part(group, box, serviceMats.glass, [wx, y + h * 0.6, d / 2 + 0.03], [0.7, 0.6, 0.06]);
+    };
+    const tree = (group, x, z, size = 1) => {
+      part(group, box, serviceMats.wood, [x, 0.6 * size, z], [0.25 * size, 1.2 * size, 0.25 * size]);
+      // Blocky voxel crown: a big cube with a smaller one on top.
+      const leaves = size > 1 ? serviceMats.leafDark : serviceMats.leaf;
+      part(group, box, leaves, [x, 1.7 * size, z], [1.5 * size, 1.1 * size, 1.5 * size]);
+      part(group, box, leaves, [x, 2.5 * size, z], [0.9 * size, 0.6 * size, 0.9 * size]);
+    };
+    const redCross = (group, [x, y, z], size = 1) => {
+      part(group, box, serviceMats.white, [x, y, z], [1.2 * size, 1.2 * size, 0.1]);
+      part(group, box, serviceMats.red, [x, y, z + 0.06], [0.8 * size, 0.25 * size, 0.06]);
+      part(group, box, serviceMats.red, [x, y, z + 0.06], [0.25 * size, 0.8 * size, 0.06]);
+    };
+    const bookStack = (group, x, z, rotation = 0) => {
+      // A little cart of colourful books outside the library.
+      const cart = new THREE.Group();
+      part(cart, box, serviceMats.wood, [0, 0.55, 0], [1.4, 0.12, 0.7]);
+      for (const [lx, lz] of [[-0.6, -0.28], [0.6, -0.28], [-0.6, 0.28], [0.6, 0.28]]) part(cart, box, serviceMats.wood, [lx, 0.27, lz], [0.08, 0.55, 0.08]);
+      for (let i = 0; i < 9; i += 1) {
+        const height = 0.32 + (i % 3) * 0.07;
+        part(cart, box, serviceMats.bookColors[i % 6], [-0.58 + i * 0.145, 0.61 + height / 2, 0], [0.12, height, 0.5]);
+      }
+      cart.position.set(x, 0, z);
+      cart.rotation.y = rotation;
+      group.add(cart);
+    };
+
+    const serviceBuilders = {
+      education(group) {
+        // Schoolhouse with a bell tower and a flag.
+        building(group, { w: 3.9, d: 3.4, h: 2.4, walls: serviceMats.brick, roof: serviceMats.roofRed });
+        part(group, box, serviceMats.white, [0, 4.4, 0], [0.9, 1.0, 0.9]);
+        part(group, gable, serviceMats.roofRed, [0, 5.3, 0], [1.2, 0.8, 1.2]);
+        part(group, box, serviceMats.gold, [0, 4.4, 0.46], [0.36, 0.36, 0.04]);
+        part(group, box, serviceMats.wood, [1.9, 1.6, 2.2], [0.08, 3.2, 0.08]);
+        part(group, box, serviceMats.roofBlue, [2.25, 2.9, 2.2], [0.7, 0.45, 0.04]);
+        return { x: 31, z: -16, rotation: -Math.PI / 2, kids: 3 };
+      },
+      library(group) {
+        // Columned library with book carts and an open-book sign.
+        building(group, { w: 3.9, d: 3.4, h: 2.6, walls: serviceMats.stone, roof: serviceMats.slate, roofH: 1.2 });
+        for (const cx of [-1.6, -0.55, 0.55, 1.6]) part(group, box, serviceMats.white, [cx, 1.25, 1.95], [0.3, 2.5, 0.3]);
+        part(group, box, serviceMats.white, [0, 2.6, 1.95], [4.0, 0.2, 0.5]);
+        part(group, box, serviceMats.white, [-0.42, 4.25, 0.3], [0.8, 0.6, 0.06], 0.35);
+        part(group, box, serviceMats.white, [0.42, 4.25, 0.3], [0.8, 0.6, 0.06], -0.35);
+        part(group, box, serviceMats.bookColors[0], [0, 4.25, 0.32], [0.08, 0.62, 0.08]);
+        bookStack(group, -1.2, 3.0, 0.1);
+        bookStack(group, 1.3, 3.1, -0.15);
+        return { x: -31, z: -16, rotation: Math.PI / 2, kids: 2 };
+      },
+      healthcare(group) {
+        // Small clinic with a red cross.
+        building(group, { w: 3.8, d: 3.0, h: 2.2, walls: serviceMats.white, roof: serviceMats.roofBlue, roofH: 1.2 });
+        redCross(group, [0, 2.9, 1.55], 0.9);
+        return { x: 31, z: 16, rotation: -Math.PI / 2, kids: 2 };
+      },
+      hospital(group) {
+        // Two-storey hospital with a big red cross on top.
+        part(group, box, serviceMats.white, [0, 2.2, 0], [4.6, 4.4, 3.6]);
+        part(group, box, serviceMats.slate, [0, 4.5, 0], [4.8, 0.2, 3.8]);
+        for (const row of [1.4, 3.2]) for (const wx of [-1.6, -0.55, 0.55, 1.6]) part(group, box, serviceMats.glass, [wx, row, 1.82], [0.6, 0.7, 0.06]);
+        part(group, box, serviceMats.glass, [0, 0.8, 1.82], [1.4, 1.6, 0.06]);
+        redCross(group, [0, 5.4, 0], 1.3);
+        return { x: -31, z: 16, rotation: Math.PI / 2, kids: 3 };
+      },
+      water(group) {
+        // Water tower on stilts.
+        for (const [lx, lz] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) part(group, box, serviceMats.wood, [lx, 2, lz], [0.18, 4, 0.18]);
+        part(group, new THREE.CylinderGeometry(1.4, 1.4, 1.8, 8), serviceMats.water, [0, 4.9, 0]);
+        part(group, new THREE.ConeGeometry(1.55, 0.8, 8), serviceMats.roofBlue, [0, 6.2, 0]);
+        part(group, box, serviceMats.water, [0, 0.4, 1.6], [1.2, 0.5, 0.8]);
+        return { x: -8.6, z: -3.4, rotation: 0, kids: 2 };
+      },
+      transit(group) {
+        // Tram stop shelter; the tram itself moves up and down the north road.
+        part(group, box, serviceMats.wood, [0, 1.1, 0], [2.4, 0.08, 1.2]);
+        part(group, box, serviceMats.roofGreen, [0, 2.2, 0], [2.6, 0.12, 1.4]);
+        for (const lx of [-1.1, 1.1]) part(group, box, serviceMats.wood, [lx, 1.1, -0.5], [0.1, 2.2, 0.1]);
+        part(group, box, serviceMats.glass, [0, 1.4, -0.55], [2.2, 1.4, 0.05]);
+        part(group, box, serviceMats.gold, [1.4, 2.5, 0.4], [0.5, 0.5, 0.06]);
+        const tram = new THREE.Group();
+        part(tram, box, serviceMats.roofGreen, [0, 1.0, 0], [1.6, 1.3, 3.6]);
+        part(tram, box, serviceMats.gold, [0, 0.45, 0], [1.65, 0.2, 3.65]);
+        part(tram, box, serviceMats.white, [0, 1.75, 0], [1.7, 0.15, 3.7]);
+        for (const tz of [-1.1, 0, 1.1]) for (const tx of [-0.81, 0.81]) part(tram, box, serviceMats.glass, [tx, 1.15, tz], [0.04, 0.5, 0.7]);
+        for (const rx of [-0.45, 0.45]) part(scene, box, serviceMats.stone, [rx, groundTop + 0.03, -15.5], [0.12, 0.06, 17]);
+        // The shadow map only redraws when the static scene changes, so moving things don't cast shadows.
+        tram.traverse(mesh => { mesh.castShadow = false; });
+        tram.position.set(0, groundTop, -15);
+        scene.add(tram);
+        tram.userData.ride = (time) => {
+          const t = (Math.sin(time * 0.35) + 1) / 2;
+          tram.position.z = -22.5 + t * 14;
+        };
+        movers.push(tram);
+        return { x: 3.4, z: -15.5, rotation: -Math.PI / 2, kids: 3 };
+      },
+      roads(group) {
+        // Pave every walkway.
+        const seen = new Set();
+        for (const n of nodeList) for (const edge of n.edges) {
+          for (let i = 0; i < edge.points.length - 1; i += 1) {
+            const [a, b] = [edge.points[i], edge.points[i + 1]];
+            const key = [a.x, a.z, b.x, b.z].map(v => v.toFixed(1)).sort().join();
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const length = Math.hypot(b.x - a.x, b.z - a.z);
+            const slab = part(group, box, serviceMats.paving, [(a.x + b.x) / 2, 0.02, (a.z + b.z) / 2], [2.4, 0.05, length + 2.4], Math.atan2(b.x - a.x, b.z - a.z));
+            slab.castShadow = false;
+          }
+        }
+        return { x: 0, z: 0, rotation: 0, kids: 1, flat: true };
+      },
+      parks(group) {
+        // Trees, flower beds and benches.
+        for (const [x, z, size] of [[32.6, 0, 1.2], [-32.6, 0, 1.2], [-3.8, -9.5, 1], [3.8, -9.5, 1], [-3.8, -22, 1.1], [7.8, 3.6, 1]]) tree(group, x, z, size);
+        const flowers = [serviceMats.flowerA, serviceMats.flowerB, serviceMats.flowerC];
+        for (const [bx, bz] of [[-3.6, -13], [-3.6, -17.5], [9.6, 2.6]]) {
+          part(group, box, serviceMats.wood, [bx, 0.15, bz], [1.4, 0.3, 2.4]);
+          for (let i = 0; i < 8; i += 1) part(group, box, flowers[i % 3], [bx - 0.4 + (i % 2) * 0.8, 0.42, bz - 0.9 + Math.floor(i / 2) * 0.6], [0.3, 0.3, 0.3]);
+        }
+        for (const [bx, bz, r] of [[-2.5, -15.2, Math.PI / 2], [9.2, 5.2, 0]]) {
+          part(group, box, serviceMats.wood, [bx, 0.45, bz], [1.6, 0.1, 0.5], r);
+          part(group, box, serviceMats.wood, [bx, 0.22, bz], [1.4, 0.45, 0.1], r);
+        }
+        return { x: 0, z: 0, rotation: 0, kids: 3, flat: true };
+      },
+      drainage(group) {
+        // Stone storm channels and grates; floods cover less of town.
+        for (const cx of [-4.7, 4.7]) {
+          part(group, box, serviceMats.stone, [cx, 0.03, -15], [0.9, 0.06, 18]);
+          part(group, box, serviceMats.water, [cx, 0.07, -15], [0.45, 0.04, 18]);
+        }
+        for (const gx of [-12, 12, -20, 20]) part(group, box, serviceMats.slate, [gx, 0.05, 1.6], [1, 0.06, 0.7]);
+        return { x: 0, z: 0, rotation: 0, kids: 1, flat: true, onBuild: () => setFloodLevel() };
+      },
+    };
+    const movers = [];
+    const builtServices = new Map();
+    let drainageBuilt = false;
+    const setFloodLevel = () => {
+      drainageBuilt = builtServices.has('drainage');
+      // Drained flood: the water only reaches the southern edge of town.
+      const shrink = drainageBuilt ? 0.45 : 1;
+      floodwater.scale.y = shrink;
+      floodwater.position.z = 25 * (1 - shrink); // keep the southern edge where it is
+    };
+    const buildService = (id) => {
+      const builder = serviceBuilders[id];
+      if (!builder || builtServices.has(id)) return;
+      const group = new THREE.Group();
+      const placement = builder(group);
+      group.position.set(placement.x, groundTop, placement.z);
+      group.rotation.y = placement.rotation;
+      group.name = 'service';
+      scene.add(group);
+      builtServices.set(id, group);
+      if (!placement.flat) {
+        group.scale.setScalar(0.001);
+        animatedReveals.push({ object: group, scale: 1, delay: performance.now() - revealStart });
+      }
+      for (let i = 0; i < placement.kids; i += 1) makeVillager(walkers.length + 1);
+      placement.onBuild?.();
+      renderer.shadowMap.needsUpdate = true;
+    };
+
+    const stepWalkers = (dt, time) => {
+      for (const walker of walkers) {
+        if (walker.pause > 0) {
+          walker.pause -= dt;
+          walker.leftLeg.rotation.x = 0;
+          walker.rightLeg.rotation.x = 0;
+          continue;
+        }
+        let distance = walker.speed * dt;
+        let a = walker.points[walker.segment];
+        let b = walker.points[walker.segment + 1];
+        while (distance > 0) {
+          const length = Math.hypot(b.x - a.x, b.z - a.z) || 0.0001;
+          const remaining = (1 - walker.progress) * length;
+          if (distance < remaining) {
+            walker.progress += distance / length;
+            distance = 0;
+          } else {
+            distance -= remaining;
+            walker.segment += 1;
+            walker.progress = 0;
+            if (walker.segment >= walker.points.length - 1) {
+              walker.from = walker.next;
+              walker.chooseEdge();
+              if (random() < 0.25) walker.pause = 0.8 + random() * 2.5;
+            }
+            a = walker.points[walker.segment];
+            b = walker.points[walker.segment + 1];
+          }
+        }
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const length = Math.hypot(dx, dz) || 1;
+        // Offset sideways so each person keeps to their own side of the path.
+        const sideX = -dz / length * walker.lane;
+        const sideZ = dx / length * walker.lane;
+        const x = a.x + dx * walker.progress + sideX;
+        const z = a.z + dz * walker.progress + sideZ;
+        const stride = Math.sin(time * walker.speed * 5 + walker.phase);
+        walker.person.position.set(x, groundTop + Math.abs(stride) * 0.06, z);
+        const targetAngle = Math.atan2(dx, dz);
+        let turn = targetAngle - walker.person.rotation.y;
+        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+        walker.person.rotation.y += turn * Math.min(1, dt * 10);
+        walker.leftLeg.rotation.x = stride * 0.55;
+        walker.rightLeg.rotation.x = -stride * 0.55;
+      }
+    };
+
+    // ---- Occasional mood bubbles above villagers ----
+    // Every few seconds one villager says how they feel. The emoji reflects the town's
+    // real mood: average household happiness, tax pressure, services and disasters.
+    const bubbles = [];
+    let nextBubbleAt = performance.now() + 4000;
+    const moodEmojis = {
+      thrilled: ['😄', '🎉', '🥳', '😍', '👍'],
+      happy: ['🙂', '😊', '👍', '☀️', '🎶'],
+      meh: ['😐', '🤔', '😑', '🫤', '🤷'],
+      upset: ['😠', '😤', '😒', '🙄', '👎'],
+      furious: ['😡', '🤬', '💢', '😤', '🔥'],
+    };
+    const townMood = () => {
+      let total = 0;
+      for (let i = 0; i < householdSavings.length; i += 1) total += householdHappiness(i, householdSavings[i], householdTaxRate, serviceHappiness);
+      return total / householdSavings.length;
+    };
+    const pickEmoji = (speaker) => {
+      if (speaker?.role === 'police') return ['👮', '🚨', '🫡', '👀'][Math.floor(random() * 4)];
+      if (speaker?.role === 'census') return ['📋', '📝', '📊', '🔢'][Math.floor(random() * 4)];
+      // A little personal variation so not everyone agrees.
+      const mood = townMood() + (random() - 0.5) * 24;
+      if (housesDestroyed || floodwater.visible || groundCrack.visible) {
+        if (random() < 0.6) return ['😱', '🏚️', '😢', '🆘', '😰'][Math.floor(random() * 5)];
+      }
+      if (householdTaxRate > 35 && random() < 0.45) return ['💸', '😤', '🧾', '😩'][Math.floor(random() * 4)];
+      if (serviceHappiness > 8 && random() < 0.3) return ['📚', '🏥', '🚋', '🌳', '💧'][Math.floor(random() * 5)];
+      const list = mood >= 75 ? moodEmojis.thrilled : mood >= 60 ? moodEmojis.happy : mood >= 45 ? moodEmojis.meh : mood >= 30 ? moodEmojis.upset : moodEmojis.furious;
+      return list[Math.floor(random() * list.length)];
+    };
+    const headPosition = new THREE.Vector3();
+    const updateBubbles = (now) => {
+      if (now >= nextBubbleAt && bubbles.length < 2 && walkers.length) {
+        nextBubbleAt = now + 5000 + random() * 4000;
+        const speaker = walkers[Math.floor(random() * walkers.length)];
+        if (!bubbles.some(bubble => bubble.walker === speaker)) {
+          const element = document.createElement('div');
+          element.className = 'villager-bubble';
+          element.setAttribute('aria-hidden', 'true');
+          element.textContent = pickEmoji(speaker);
+          viewport.appendChild(element);
+          requestAnimationFrame(() => element.classList.add('is-visible'));
+          bubbles.push({ element, walker: speaker, until: now + 2600 });
+        }
+      }
+      if (!bubbles.length) return;
+      const rect = viewport.getBoundingClientRect();
+      for (let i = bubbles.length - 1; i >= 0; i -= 1) {
+        const bubble = bubbles[i];
+        if (now > bubble.until) {
+          bubble.element.classList.remove('is-visible');
+          if (now > bubble.until + 250) {
+            bubble.element.remove();
+            bubbles.splice(i, 1);
+          }
+          continue;
+        }
+        const person = bubble.walker.person;
+        headPosition.set(person.position.x, person.position.y + 2.2 * person.scale.y, person.position.z).project(camera);
+        const onScreen = Math.abs(headPosition.x) <= 1 && Math.abs(headPosition.y) <= 1;
+        bubble.element.style.display = onScreen ? 'block' : 'none';
+        bubble.element.style.left = `${(headPosition.x * 0.5 + 0.5) * rect.width}px`;
+        bubble.element.style.top = `${(-headPosition.y * 0.5 + 0.5) * rect.height}px`;
+      }
+    };
+    removeBubbles = () => bubbles.forEach(bubble => bubble.element.remove());
+
+    // ---- Render loop: animates the house reveal and the villagers ----
+    const revealStart = performance.now();
+    const easeOutBack = (t) => 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2);
+    const animate = (now) => {
+      animationFrame = requestAnimationFrame(animate);
+      const dt = lastFrameTime ? Math.min((now - lastFrameTime) / 1000, 0.1) : 0;
+      lastFrameTime = now;
+      if (animatedReveals.length) {
+        const elapsed = now - revealStart;
+        for (let i = animatedReveals.length - 1; i >= 0; i -= 1) {
+          const reveal = animatedReveals[i];
+          const t = Math.min(1, Math.max(0, (elapsed - reveal.delay) / 420));
+          const grow = t === 0 ? 0.001 : easeOutBack(t);
+          reveal.object.scale.setScalar(reveal.scale * Math.max(0.001, grow));
+          if (t >= 1) {
+            reveal.object.scale.setScalar(reveal.scale);
+            animatedReveals.splice(i, 1);
+          }
+        }
+        renderer.shadowMap.needsUpdate = true;
+      }
+      stepWalkers(dt, now / 1000);
+      for (const mover of movers) mover.userData.ride(now / 1000);
+      updateBubbles(now);
+      renderer.render(scene, camera);
+      if (hoveredHousehold) updateHouseLabel();
+    };
+    animationFrame = requestAnimationFrame(animate);
 
     try {
       const kitObjPath = `${assetPath}Medieval Village MegaKit[Standard]/OBJ/`;
@@ -538,6 +1097,15 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
         householdSavings = savings;
         updateHouseLabel();
       },
+      setStaff(policeOfficers, censusOfficials) {
+        // One visible officer per hiring round (each hire is a squad of five), capped so
+        // the streets don't get crowded.
+        setStaffCount('police', Math.min(12, Math.ceil(policeOfficers / 5)));
+        setStaffCount('census', Math.min(10, censusOfficials));
+      },
+      setServices(ids) {
+        ids.forEach(buildService);
+      },
       setServiceHappiness(bonus) {
         serviceHappiness = bonus;
         updateHouseLabel();
@@ -551,6 +1119,7 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
         }
         floodwater.visible = flooded;
         groundCrack.visible = cracked;
+        renderer.shadowMap.needsUpdate = true;
         hoveredHousehold = null;
         updateHouseLabel();
         resizeScene();
@@ -562,7 +1131,7 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
           ((clientX - rect.left) / rect.width) * 2 - 1,
           1 - ((clientY - rect.top) / rect.height) * 2,
         ), camera);
-        let object = houseRaycaster.intersectObjects(scene.children.filter(child => child.visible && child !== floodwater && child !== groundCrack), true)[0]?.object;
+        let object = houseRaycaster.intersectObjects(scene.children.filter(child => child.visible && child !== floodwater && child !== groundCrack && child.name !== 'villagers' && child.name !== 'service'), true)[0]?.object;
         while (object && object.parent !== scene) object = object.parent;
         hoveredHousehold = households.get(object?.userData.intactHouse ?? object) ?? null;
         updateHouseLabel();
@@ -574,6 +1143,7 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
       setZoom(zoom) {
         camera.zoom = Math.max(0.65, Math.min(2.6, zoom));
         camera.updateProjectionMatrix();
+        clampCameraTarget();
         resizeScene();
       },
       panByPixels(deltaX, deltaY, viewportWidth, viewportHeight) {
@@ -585,16 +1155,17 @@ export async function setupCityScene(viewport, canvas, onFirstRender = () => {})
         screenUpOnGround.normalize();
         const offset = screenRight.multiplyScalar(-deltaX * worldUnitsPerPixel)
           .add(screenUpOnGround.multiplyScalar(deltaY * worldUnitsPerPixel));
-        const nextX = THREE.MathUtils.clamp(cameraTarget.x + offset.x, -42, 42);
-        const nextZ = THREE.MathUtils.clamp(cameraTarget.z + offset.z, -42, 42);
-        offset.set(nextX - cameraTarget.x, 0, nextZ - cameraTarget.z);
+        offset.y = 0;
         cameraTarget.add(offset);
         camera.position.add(offset);
         camera.lookAt(cameraTarget);
+        clampCameraTarget();
         renderer.render(scene, camera);
         updateHouseLabel();
       },
       dispose() {
+        cancelAnimationFrame(animationFrame);
+        removeBubbles();
         resizeObserver.disconnect();
         houseLabel.remove();
         households.clear();

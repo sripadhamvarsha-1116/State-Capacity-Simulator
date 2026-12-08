@@ -118,8 +118,8 @@ const tutorialSlides: { title: string; body?: string; callouts?: readonly (reado
   {
     title: 'Explore the town',
     callouts: [
-      ['+ and −', 'Zoom in or out. Use the slider to set the zoom level directly.'],
-      ['Map', 'Drag to move around. Hover over a house to see its happiness, savings, and salary.'],
+      ['+ and −', 'Zoom in or out (or press I and O). Use the slider to set the zoom level directly.'],
+      ['Map', 'Drag or use WASD to move around. Hover over a house to see its happiness, savings, and salary.'],
       ['Round timer', 'Check how long you have before the next disaster.'],
     ],
   },
@@ -179,11 +179,15 @@ export default function App() {
   const [termStartedAt, setTermStartedAt] = useState(Date.now)
   const [termElapsedMs, setTermElapsedMs] = useState(0)
   const [values, setValues] = useState(initial)
+  // Tax rate being edited in the Revenue panel; only applied when the player clicks Save.
+  const [draftTax, setDraftTax] = useState<number | null>(null)
   const [history, setHistory] = useState<RoundHistory[]>([])
   const [tornadoResponse, setTornadoResponse] = useState<TornadoResponse | null>(null)
   const [floodResponse, setFloodResponse] = useState<FloodResponse | null>(null)
   const [earthquakeResponse, setEarthquakeResponse] = useState<EarthquakeResponse | null>(null)
   const [disasterMessage, setDisasterMessage] = useState('')
+  // Round whose end-of-round banner the player has closed.
+  const [dismissedBannerRound, setDismissedBannerRound] = useState(-1)
   const [taxCollection, setTaxCollection] = useState(initialTaxCollection)
   const [remainingSeconds, setRemainingSeconds] = useState(0)
   const [tax, publicSpend, enforcement, info] = values
@@ -326,6 +330,14 @@ export default function App() {
   const paydayCountdown = formatCountdown(Math.ceil((householdPayIntervalMs - termElapsedMs % householdPayIntervalMs) / 1000))
   const serviceCountdown = formatCountdown(Math.ceil((serviceRotationMs - termElapsedMs % serviceRotationMs) / 1000))
 
+  // Jump the clock to the moment this round's disaster strikes.
+  const skipToRoundEnd = () => {
+    if (done || tutorialActive || disasterPending) return
+    const roundEndMs = round * roundDurationMs
+    setTermStartedAt(Date.now() - roundEndMs)
+    setTermElapsedMs(roundEndMs)
+  }
+
   const fundService = (service: Service) => {
     if (done || fundedServices.includes(service.id)) return
     const elapsed = Math.max(0, Date.now() - termStartedAt)
@@ -353,6 +365,10 @@ export default function App() {
   }
 
   const collectCensus = () => {
+    if (censusOfficials === 0) {
+      setCensusMessage('Hire a census official before you can collect a census.')
+      return
+    }
     const census = summarizeCensus(taxCollection.savings, tax, happinessBonus)
     const access = ((done ? finalScore : score) + shown[3]) / 2
     const fields = [
@@ -475,7 +491,9 @@ export default function App() {
   return <div className="flex h-dvh flex-col overflow-hidden bg-[#202820] bg-[radial-gradient(ellipse_at_top,#364333_0%,#202820_65%)] text-[#192c26]">
     <header aria-label="State CapaCity game HUD" className="relative z-10 shrink-0 border-b-4 border-[#11150f] bg-linear-to-b from-[#49523a] to-[#282e22] shadow-[inset_0_1px_#7c8660,0_5px_14px_#0006]">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2 sm:px-5">
-        <div className="order-1 flex items-center gap-2.5"><span className="grid size-11 shrink-0 place-items-center rounded-[9px] border-2 border-[#17170e] bg-linear-to-b from-[#ffdf77] to-[#bf7e24] text-[#46280b] shadow-[inset_0_2px_#fff0b1,0_2px_#12150e]"><Icon path="m3 7 5 4 4-7 4 7 5-4-2 11H5zM6 21h12" /></span><div><h1 className="font-game text-lg leading-tight text-[#ffebba] [text-shadow:0_2px_#13150e]">State CapaCity</h1><p className="text-sm font-bold text-[#e6eed8]">{done ? `Final score · ${finalScore}/100` : `Round ${round} / ${disasters.length} · ${nextDisasterCountdown}`}</p></div></div>
+        <div className="order-1 flex items-center gap-2.5"><span className="grid size-11 shrink-0 place-items-center rounded-[9px] border-2 border-[#17170e] bg-linear-to-b from-[#ffdf77] to-[#bf7e24] text-[#46280b] shadow-[inset_0_2px_#fff0b1,0_2px_#12150e]"><Icon path="m3 7 5 4 4-7 4 7 5-4-2 11H5zM6 21h12" /></span><div><h1 className="font-game text-lg leading-tight text-[#ffebba] [text-shadow:0_2px_#13150e]">State CapaCity</h1><p className="flex items-center gap-2 text-sm font-bold text-[#e6eed8]">{done ? `Final score · ${finalScore}/100` : `Round ${round} / ${disasters.length} · ${nextDisasterCountdown}`}
+          {!done && !tutorialActive && !disasterPending && <button type="button" onClick={skipToRoundEnd} title="Skip to the end of this round" aria-label="Skip to the end of this round" className="rounded px-1 text-[11px] font-semibold text-[#e6eed8]/45 hover:bg-white/10 hover:text-[#ffe18a] focus-visible:text-[#ffe18a]">skip ⏭</button>}</p></div></div>
+        {done && <button type="button" onClick={() => panel.current?.showModal()} className="order-2 flex min-h-10 items-center gap-2 rounded-lg border-2 border-[#674925] bg-linear-to-b from-[#ffe17b] to-[#e5a52e] px-3 font-game text-sm text-[#362009] shadow-[0_2px_#12150e] hover:brightness-105 lg:order-3"><Icon path="M9 3h6l1 2h3v16H5V5h3zM9 3v3h6V3M8 11h8M8 15h5" /><span>Final scorecard</span></button>}
         <div className="order-3 grid w-full grid-cols-2 gap-2 sm:grid-cols-5 lg:order-2 lg:w-auto lg:flex-1">
           {[
             { label: 'Revenue', value: formatDollars(stateFunds), color: '#ffd465', path: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zm0 4v10m2-8h-3a1.5 1.5 0 0 0 0 3h2a1.5 1.5 0 0 1 0 3h-3' },
@@ -491,32 +509,39 @@ export default function App() {
       </div>
     </header>
     {!done && taxCrisis && <p role="alert" className="shrink-0 border-b border-[#bc7852] bg-[#6f241c] px-4 py-2 text-sm font-semibold text-[#fff3dd]">{taxCrisisMessage}</p>}
-    {history.length === 1 && tornadoResponse === 'nothing' ? (
-      <div role="status" className="relative z-10 mx-4 my-3 shrink-0 border-4 border-[#f1cb72] bg-[#252819] px-3 py-2 font-mono text-sm text-[#fff3dd] shadow-[4px_4px_0_#11150f,inset_0_0_0_2px_#6d5938] sm:self-start">
-        <p className="font-bold uppercase tracking-widest text-[#ffd465]">Homes rebuilt</p>
+    {dismissedBannerRound === history.length ? null : history.length === 1 && tornadoResponse === 'nothing' ? (
+      <div role="status" className="relative z-10 mx-4 my-3 shrink-0 border-4 border-[#f1cb72] bg-[#252819] px-3 py-2 text-sm text-[#fff3dd] shadow-[4px_4px_0_#11150f,inset_0_0_0_2px_#6d5938] sm:self-start">
+        <div className="flex items-start gap-3"><p className="font-game text-base tracking-wide text-[#ffd465]">Homes rebuilt</p><button type="button" onClick={() => setDismissedBannerRound(history.length)} aria-label="Dismiss" title="Dismiss" className="ml-auto grid size-7 shrink-0 place-items-center rounded text-lg leading-none text-[#ffebba]/70 hover:bg-white/10 hover:text-[#ffebba]">×</button></div>
         <p>{tornadoResponses.nothing.result} Each household paid up to {formatDollars(householdRepairCost)}.</p>
         <p className="mt-1 text-[#ffc4a6]">−20 happiness · −{aftermathCapacityLoss} state capacity</p>
       </div>
-    ) : lastDisaster && <p role="alert" className="shrink-0 border-b border-[#9b7044] bg-[#403125] px-4 py-2 text-sm text-[#fff3dd]">
+    ) : lastDisaster && <div role="alert" className="flex shrink-0 items-start gap-3 border-b border-[#9b7044] bg-[#403125] px-4 py-2 text-sm text-[#fff3dd]"><p>
       <strong>{lastDisaster.name} · Round {history.length} ended.</strong> {lastDisasterOutcome?.result ?? lastDisaster.impact}
       {history.length === 2 && floodOutcome && ' The floodwater has receded.'}
       {earthquakeOutcome && ' The ground cracks have been repaired.'}
       {history.length === 1 && tornadoOutcome && ' Households used up to $150,000 each from savings for repairs, and the aftermath cost 10 capacity.'}
       {!history[history.length - 1].budgetFunded && ' That round’s budget was unfunded.'}
-    </p>}
-    <CityMap housesDestroyed={tornadoPending} flooded={floodPending} groundCracked={earthquakePending} taxRate={tax} savings={taxCollection.savings} serviceHappiness={happinessBonus} />
+    </p><button type="button" onClick={() => setDismissedBannerRound(history.length)} aria-label="Dismiss" title="Dismiss" className="ml-auto grid size-7 shrink-0 place-items-center rounded text-lg leading-none text-[#ffebba]/70 hover:bg-white/10 hover:text-[#ffebba]">×</button></div>}
+    <CityMap housesDestroyed={tornadoPending} flooded={floodPending} groundCracked={earthquakePending} taxRate={tax} savings={taxCollection.savings} serviceHappiness={happinessBonus} services={fundedServices} policeOfficers={policeOfficers} censusOfficials={censusOfficials} />
     <dialog ref={tutorialPanel} aria-labelledby="tutorial-title" onCancel={event => event.preventDefault()} className="fixed inset-0 m-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[520px] overflow-y-auto bg-transparent p-1 text-[#fff3dd] backdrop:bg-black/60">
       {tutorialSlide && <div className="city-map-callout px-6 py-5 sm:px-8 sm:py-7">
-        <div aria-live="polite">
-          <p className="font-mono text-xs font-bold tracking-widest text-[#ffd465] uppercase">Slide {tutorialIndex + 1} of {tutorialSlides.length}</p>
-          <h2 id="tutorial-title" className="mt-2 font-game text-2xl leading-tight text-[#ffebba]">{tutorialSlide.title}</h2>
-          {tutorialSlide.body && <p className="mt-3 leading-relaxed">{tutorialSlide.body}</p>}
-          {tutorialSlide.callouts && <dl className="mt-3 grid gap-2">
-            {tutorialSlide.callouts.map(([label, description]) => <div key={label} className="border-l-4 border-[#a87548] bg-[#353324] px-3 py-1.5">
-              <dt className="font-game text-sm text-[#ffd465]">{label}</dt>
-              <dd className="text-sm leading-snug">{description}</dd>
-            </div>)}
-          </dl>}
+        {/* Every slide is laid out in the same grid cell, so the box is always as tall as the
+            longest slide and the Back/Next buttons never move. Only the current one is visible. */}
+        <div className="grid">
+          {tutorialSlides.map((slide, index) => {
+            const current = index === tutorialIndex
+            return <div key={slide.title} aria-hidden={!current} aria-live={current ? 'polite' : undefined} className={`col-start-1 row-start-1 ${current ? '' : 'invisible'}`}>
+              <p className="font-sans font-semibold text-xs font-bold tracking-widest text-[#ffd465] uppercase">Slide {index + 1} of {tutorialSlides.length}</p>
+              <h2 id={current ? 'tutorial-title' : undefined} className="mt-2 font-game text-2xl leading-tight text-[#ffebba]">{slide.title}</h2>
+              {slide.body && <p className="mt-3 leading-relaxed">{slide.body}</p>}
+              {slide.callouts && <dl className="mt-3 grid gap-2">
+                {slide.callouts.map(([label, description]) => <div key={label} className="border-l-4 border-[#a87548] bg-[#353324] px-3 py-1.5">
+                  <dt className="font-game text-sm text-[#ffd465]">{label}</dt>
+                  <dd className="text-sm leading-snug">{description}</dd>
+                </div>)}
+              </dl>}
+            </div>
+          })}
         </div>
         <div className="mt-5 flex justify-between gap-3">
           <button type="button" disabled={tutorialIndex === 0} onClick={() => setTutorialIndex(tutorialIndex - 1)} className="min-h-11 border-2 border-[#88602e] bg-[#282e22] px-4 font-game text-sm disabled:opacity-50">Back</button>
@@ -526,7 +551,7 @@ export default function App() {
               tutorialPanel.current?.close()
             }
             setTutorialIndex(tutorialIndex + 1)
-          }} className="min-h-11 border-2 border-[#88602e] bg-[#ffe091] px-4 font-game text-sm text-[#362009] shadow-[3px_3px_0_#11150f]">
+          }} className="min-h-11 min-w-36 border-2 border-[#88602e] bg-[#ffe091] px-4 font-game text-sm text-[#362009] shadow-[3px_3px_0_#11150f]">
             {tutorialIndex === tutorialSlides.length - 1 ? 'Start game' : 'Next'}
           </button>
         </div>
@@ -601,7 +626,7 @@ export default function App() {
         </div>
         <p className="text-sm"><strong className="text-[#ffebba]">{censusOfficials}</strong> census officials hired this term · Data score {shown[3]}/100</p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" onClick={collectCensus} className="min-h-11 rounded-lg border-2 border-[#674925] bg-[#ffe091] px-4 font-game text-sm text-[#3a280e]">Collect a census</button>
+          <button type="button" onClick={collectCensus} disabled={censusOfficials === 0} title={censusOfficials === 0 ? 'Hire a census official first' : undefined} className="min-h-11 rounded-lg border-2 border-[#674925] bg-[#ffe091] px-4 font-game text-sm text-[#3a280e] disabled:cursor-not-allowed disabled:opacity-50">{censusOfficials === 0 ? 'Collect a census (needs an official)' : 'Collect a census'}</button>
           <button type="button" disabled={done} onClick={hireCensusOfficial} className="min-h-11 rounded-lg border-2 border-[#171c14] bg-linear-to-b from-[#363b2f] to-[#171d16] px-3 py-2 text-left text-sm shadow-[inset_0_1px_#687157] hover:border-[#a79a69] disabled:opacity-65">
             Hire a census official <span className="ml-2 font-game text-[#ffd465]">{formatDollars(censusOfficialCost)}</span>
           </button>
@@ -626,14 +651,14 @@ export default function App() {
         <div className="mb-3 flex justify-end"><button type="button" autoFocus onClick={() => panel.current?.close()} className="min-h-11 rounded-lg border-2 border-[#674925] bg-[#ffe091] px-4 font-game text-sm text-[#3a280e]">Close <span aria-hidden="true">×</span></button></div>
         {done && <section aria-labelledby="results-heading" className="overflow-hidden border-4 border-[#11150f] bg-[#263a2d] text-[#fff3dd] shadow-[inset_0_0_0_3px_#536345]">
           <div className="border-b-4 border-[#11150f] bg-[#3f533b] px-5 py-5 sm:px-8">
-            <p className="font-mono text-xs font-bold tracking-[.22em] text-[#ffd465] uppercase">Term complete · final transmission</p>
+            <p className="font-sans font-semibold text-xs font-bold tracking-[.22em] text-[#ffd465] uppercase">Term complete · final transmission</p>
             <h1 id="results-heading" className="mt-1 font-game text-4xl tracking-wide text-[#fff1b8] [text-shadow:3px_3px_0_#11150f] sm:text-5xl">Leadership report</h1>
             <p className="mt-2 max-w-2xl text-sm text-[#d7e1c9]">Your three-round record, rendered from the choices you made in State CapaCity.</p>
           </div>
           <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,.65fr)]">
             <section aria-labelledby="happiness-heading" className="border-4 border-[#11150f] bg-[#17251f] p-4 shadow-[4px_4px_0_#11150f] sm:p-5">
               <div className="flex flex-wrap items-end justify-between gap-2">
-                <div><p className="font-mono text-[10px] tracking-[.18em] text-[#91b58b] uppercase">Population pulse</p><h2 id="happiness-heading" className="font-game text-2xl text-[#fff1b8]">Overall population happiness</h2></div>
+                <div><p className="font-sans font-semibold text-[10px] tracking-[.18em] text-[#91b58b] uppercase">Population pulse</p><h2 id="happiness-heading" className="font-game text-2xl text-[#fff1b8]">Overall population happiness</h2></div>
                 <span className="font-game text-2xl text-[#ffd465]">{Math.round(averageHappiness)}%</span>
               </div>
               <div className="mt-4 border-2 border-[#536345] bg-[#0e1814] p-2">
@@ -642,11 +667,11 @@ export default function App() {
                   <polyline points={happinessPoints} fill="none" stroke="#ffd465" strokeWidth="3" strokeLinejoin="bevel" strokeLinecap="square" />
                   {happinessSeries.map((value, index) => <g key={`${value}-${index}`}><rect x={index * 50 + 7} y={97 - value} width="6" height="6" fill="#ff9f4a" /><text x={index * 50 + 10} y="108" textAnchor="middle" fill="#91b58b" fontSize="7">R{index + 1}</text></g>)}
                 </svg>
-                <div className="mt-1 flex justify-between font-mono text-[10px] text-[#91b58b]"><span>0</span><span>50</span><span>100</span></div>
+                <div className="mt-1 flex justify-between font-sans font-semibold text-[10px] text-[#91b58b]"><span>0</span><span>50</span><span>100</span></div>
               </div>
             </section>
             <section aria-labelledby="rating-heading" className="flex flex-col justify-between border-4 border-[#11150f] bg-[#3f533b] p-4 shadow-[4px_4px_0_#11150f] sm:p-5">
-              <div><p className="font-mono text-[10px] tracking-[.18em] text-[#ffd465] uppercase">Executive assessment</p><h2 id="rating-heading" className="mt-1 font-game text-2xl text-[#fff1b8]">Overall leadership rating</h2></div>
+              <div><p className="font-sans font-semibold text-[10px] tracking-[.18em] text-[#ffd465] uppercase">Executive assessment</p><h2 id="rating-heading" className="mt-1 font-game text-2xl text-[#fff1b8]">Overall leadership rating</h2></div>
               <div className="my-5 text-center"><span className="font-game text-7xl leading-none text-[#ffd465] [text-shadow:4px_4px_0_#11150f]">{leadershipRating}</span><span className="ml-2 font-game text-2xl text-[#d7e1c9]">/100</span></div>
               <p className="border-t-2 border-[#657658] pt-3 text-center text-sm text-[#d7e1c9]">Capacity and population happiness combined.</p>
             </section>
@@ -659,12 +684,35 @@ export default function App() {
               ['REVENUE SPENT', formatDollars(totalRevenueSpent), '#ff9f4a'],
               ['PUBLIC GOODS', `${publicGoodsProvided}`, '#e798ff'],
               ['FINAL CAPACITY', `${finalScore}/100`, '#ffd465'],
-            ].map(([label, value, color]) => <div key={label} className="border-2 border-[#536345] bg-[#17251f] p-3 shadow-[3px_3px_0_#11150f]"><p className="font-mono text-[9px] leading-tight text-[#91b58b]">{label}</p><p className="mt-2 break-words font-game text-xl leading-none" style={{ color }}>{value}</p></div>)}
+            ].map(([label, value, color]) => <div key={label} className="border-2 border-[#536345] bg-[#17251f] p-3 shadow-[3px_3px_0_#11150f]"><p className="font-sans font-semibold text-[9px] leading-tight text-[#91b58b]">{label}</p><p className="mt-2 break-words font-game text-xl leading-none" style={{ color }}>{value}</p></div>)}
           </div>
         </section>}
+        {done && <section aria-labelledby="term-review-heading" className="mt-4 border-4 border-[#11150f] bg-[#263a2d] p-4 text-[#fff3dd] shadow-[inset_0_0_0_3px_#536345] sm:p-6">
+          <p className="font-sans font-semibold text-[10px] tracking-[.18em] text-[#91b58b] uppercase">Term in review</p>
+          <h2 id="term-review-heading" className="font-game text-2xl text-[#fff1b8]">Round by round</h2>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            {history.map((entry, index) => <div key={index} className="border-2 border-[#536345] bg-[#17251f] p-3 shadow-[3px_3px_0_#11150f]">
+              <p className="font-sans font-semibold text-[10px] tracking-[.14em] text-[#91b58b] uppercase">Round {index + 1} · {disasters[index].name}</p>
+              <p className="mt-2 font-game text-2xl leading-none text-[#ffd465]">{entry.score}<span className="ml-1 font-sans text-sm text-[#d7e1c9]">/ 100</span></p>
+            </div>)}
+          </div>
+          <h2 className="mt-6 font-game text-2xl text-[#fff1b8]">Final policies</h2>
+          <p className="mt-1 text-sm text-[#d7e1c9]">Your allocations when the term ended.</p>
+          <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {policies.map((p, i) => <div key={p.title} className="flex items-center gap-3 border-2 border-[#536345] bg-[#17251f] p-3 shadow-[3px_3px_0_#11150f]">
+              <span className="grid size-10 shrink-0 place-items-center rounded-lg" style={{ color: p.color, background: p.tint }}><Icon path={icons[i]} /></span>
+              <div className="min-w-0"><p className="truncate text-xs text-[#d7e1c9]">{p.label}</p><p className="font-game text-lg leading-tight text-[#fff1b8]">{i === 0 ? `${values[i]}%` : formatDollars(values[i])}</p><p className="text-[11px] text-[#91b58b]">Score {shown[i]}/100</p></div>
+            </div>)}
+          </div>
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t-2 border-[#536345] pt-4">
+            <p className="text-sm text-[#d7e1c9]">Final state capacity <span className="ml-2 font-game text-2xl text-[#ffd465]">{finalScore}</span><span className="text-[#d7e1c9]"> / 100</span></p>
+            <button type="button" onClick={restartTerm} className="flex min-h-11 items-center gap-3 rounded-lg border-2 border-[#674925] bg-linear-to-b from-[#ffe17b] to-[#e5a52e] px-5 font-game text-sm text-[#362009] shadow-[3px_3px_0_#11150f] hover:brightness-105"><span>Start a new term</span><span aria-hidden="true">→</span></button>
+          </div>
+        </section>}
+        {!done && <>
         <section className="relative isolate overflow-hidden rounded-2xl bg-[#184a3e] px-6 py-7 text-[#fffdf3] sm:px-9 sm:py-8">
           <Illustration /><div className="relative max-w-[570px] md:max-w-[56%]"><p className="text-sm font-bold tracking-[.16em] text-[#f0ce91] uppercase">The ruler’s desk</p>
-            <h1 className="mt-2 font-display text-4xl leading-[1.08] sm:text-5xl">{done ? 'Your term in review' : 'Build a stronger state.'}</h1>
+            <h1 className="mt-2 font-game text-4xl leading-[1.08] sm:text-5xl">{done ? 'Your term in review' : 'Build a stronger state.'}</h1>
             <p className="mt-3 max-w-[480px] text-sm leading-relaxed text-[#e1eee5] sm:text-base">{done ? 'Your final score averages the state capacity you achieved across all three rounds.' : 'You’ve inherited a small nation. Balance the books and build state capacity over three rounds.'}</p></div>
         </section>
         <nav aria-label="Term progress" className="my-5 grid grid-cols-3 gap-2 sm:gap-4">
@@ -672,7 +720,7 @@ export default function App() {
         </nav>
         <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_330px]">
           <section aria-labelledby="policy-heading">
-            <h2 id="policy-heading" className="font-display text-[29px] leading-tight">{done ? 'Final round policies' : 'Set your policies'}</h2>
+            <h2 id="policy-heading" className="font-game text-[29px] leading-tight">{done ? 'Final round policies' : 'Set your policies'}</h2>
             <p className="mt-1 mb-4 text-sm text-[#4f6157]">{done ? 'These were your allocations when the term ended.' : 'Adjust your allocations and see the projected impact before you commit.'}</p>
             <div className="grid gap-3 sm:grid-cols-2">{policies.map((p, i) => <article key={p.title} className="rounded-xl border border-[#dbdfd5] bg-[#fffefa] p-4 shadow-[0_2px_3px_#263f2c08]">
               <div className="flex items-center gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-lg" style={{ color: p.color, background: p.tint }}><Icon path={icons[i]} /></span><h3 className="font-semibold">{p.title}</h3></div>
@@ -682,20 +730,20 @@ export default function App() {
             </article>)}</div>
           </section>
           <aside className="rounded-xl border border-[#dbdfd5] bg-[#fffefa] p-5 shadow-[0_2px_3px_#263f2c08]">
-            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-display text-2xl">{done ? 'Final score' : 'Round outlook'}</h2><span className="rounded-full bg-[#edf2e8] px-2.5 py-1 text-xs font-bold tracking-wide text-[#315c4e] uppercase">{done ? 'Complete' : 'Live forecast'}</span></div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-game text-2xl">{done ? 'Final score' : 'Round outlook'}</h2><span className="rounded-full bg-[#edf2e8] px-2.5 py-1 text-xs font-bold tracking-wide text-[#315c4e] uppercase">{done ? 'Complete' : 'Live forecast'}</span></div>
             <dl className="mt-4 grid grid-cols-2 gap-x-2 gap-y-2 text-sm tabular-nums"><dt>Tax revenue</dt><dd className="text-right font-semibold">{done ? '—' : formatDollars(revenue)}</dd><dt>Total spending</dt><dd className="text-right font-semibold">{formatDollars(spend)}</dd>
               {!done && <><dt className="border-t border-[#e0e3db] pt-2 font-bold">Budget balance</dt><dd className={`border-t border-[#e0e3db] pt-2 text-right font-bold ${balance < 0 ? 'text-[#a03127]' : 'text-[#14604e]'}`}>{balance > 0 ? '+' : ''}{formatDollars(balance)}</dd></>}</dl>
             {!done && <p className="mt-2 text-sm leading-snug text-[#4f6157]" role="status">{balance < 0 ? 'Budget deficit: raise revenue or cut spending to continue.' : stateFunds < spend ? 'Collect taxes to fund this round’s budget.' : 'Your budget is funded.'}{rebellionPenalty > 0 && ` Taxes above 30% carry a ${rebellionPenalty}-point rebellion penalty.`}</p>}
-            <div className="mt-4 border-t border-[#e0e3db] pt-3"><div className="flex items-baseline justify-between gap-2"><h3 className="text-sm font-bold">State capacity</h3><span className="font-display text-2xl text-[#205849]">{done ? finalScore : score}<span className="ml-1 font-sans text-sm text-[#4f6157]">/ 100</span></span></div>
+            <div className="mt-4 border-t border-[#e0e3db] pt-3"><div className="flex items-baseline justify-between gap-2"><h3 className="text-sm font-bold">State capacity</h3><span className="font-game text-2xl text-[#205849]">{done ? finalScore : score}<span className="ml-1 font-sans text-sm text-[#4f6157]">/ 100</span></span></div>
               <div className="mt-2 grid grid-cols-4 gap-1.5" aria-label={done ? 'Final-round pillar scores' : 'Projected pillar scores'}>{['Revenue', 'Services', 'Law', 'Data'].map((label, i) => <div key={label} className="text-center text-xs font-semibold text-[#41564b]"><div className="mb-1 rounded bg-[#f1f3ed] py-1 text-sm font-bold" style={{ color: policies[i].color }}>{shown[i]}</div>{label}</div>)}</div></div>
             {done ? <button type="button" onClick={restartTerm} className="mt-4 flex min-h-11 w-full items-center justify-between rounded-lg border-2 border-[#674925] bg-linear-to-b from-[#ffe17b] to-[#e5a52e] px-4 font-game text-sm text-[#362009] hover:brightness-105 disabled:cursor-not-allowed disabled:border-[#b2b7a9] disabled:bg-none disabled:bg-[#e2e6dd] disabled:text-[#4f6157]"><span>Start a new term</span><span aria-hidden="true">→</span></button>
               : <p className="mt-4 text-sm font-semibold text-[#4f6157]">Next disaster in {nextDisasterCountdown}. The round ends when it strikes.</p>}
           </aside>
         </div>
-        <footer className="mt-5 flex flex-wrap justify-between gap-2 border-t border-[#dbdfd5] pt-3 text-sm text-[#4f6157]"><span>State CapaCity · A three-round governance simulation</span><span>Progress is kept for this session only.</span></footer>
+        </>}
       </main>
     </dialog>
-    <dialog ref={revenuePanel} aria-label="Revenue policy" className="fixed inset-x-0 top-3 mx-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[640px] overflow-y-auto rounded-xl border-2 border-[#272111] bg-[#f6edda] text-[#192c26] shadow-[0_12px_40px_#0009] backdrop:bg-black/55">
+    <dialog ref={revenuePanel} aria-label="Revenue policy" onClose={() => setDraftTax(null)} className="fixed inset-x-0 top-3 mx-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[640px] overflow-y-auto rounded-xl border-2 border-[#272111] bg-[#f6edda] text-[#192c26] shadow-[0_12px_40px_#0009] backdrop:bg-black/55">
       <main className="p-4 sm:p-6">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -708,19 +756,32 @@ export default function App() {
         <section className="rounded-xl border-2 border-[#171c14] bg-linear-to-b from-[#49523a] to-[#282e22] px-5 py-6 text-[#f3eed8] shadow-[inset_0_1px_#7c8660,0_5px_14px_#0005] sm:px-7">
           <div className="flex items-end justify-between gap-4">
             <div><p className="text-sm font-bold text-[#dfe7d1]">People’s tax rate</p><p className="mt-1 text-xs text-[#c4cbb7]">Set the share of household income charged per collection.</p></div>
-            <output htmlFor="tax-rate" className="font-game text-5xl leading-none text-[#ffd465] [text-shadow:0_3px_#11150e]">{tax}<span className="ml-1 font-sans text-xl">%</span></output>
+            <output htmlFor="tax-rate" className="font-game text-5xl leading-none text-[#ffd465] [text-shadow:0_3px_#11150e]">{draftTax ?? tax}<span className="ml-1 font-sans text-xl">%</span></output>
           </div>
           <input
             id="tax-rate"
             type="range"
             min={0}
             max={50}
-            value={tax}
+            value={draftTax ?? tax}
             disabled={done}
-            onChange={(event) => setValues(values.map((value, index) => index === 0 ? Number(event.target.value) : value))}
+            onChange={(event) => setDraftTax(Number(event.target.value))}
             className="mt-7 block h-12 w-full cursor-pointer accent-[#ffd465] disabled:cursor-default"
           />
           <div className="mt-1 flex justify-between text-xs font-bold text-[#c4cbb7]"><span>0%</span><span>25%</span><span>50%</span></div>
+          {!done && <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-[#dfe7d1]" role="status">{draftTax !== null && draftTax !== tax ? `Unsaved change: ${tax}% → ${draftTax}%` : `Current rate: ${tax}%`}</p>
+            <button
+              type="button"
+              disabled={draftTax === null || draftTax === tax}
+              onClick={() => {
+                if (draftTax === null) return
+                setValues(values.map((value, index) => index === 0 ? draftTax : value))
+                setDraftTax(null)
+              }}
+              className="min-h-11 rounded-lg border-2 border-[#674925] bg-linear-to-b from-[#ffe17b] to-[#e5a52e] px-5 font-game text-sm text-[#362009] hover:brightness-105 disabled:cursor-not-allowed disabled:border-[#5d6450] disabled:bg-none disabled:bg-[#3a4130] disabled:text-[#a9b09b]"
+            >Save</button>
+          </div>}
         </section>
 
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dbdfd5] bg-[#fffefa] p-4">

@@ -37,7 +37,7 @@ const serviceCapacityGain = (cost: number) => Math.floor(cost / 100_000)
 const taxCrisisMessage = 'Frustration is high. Over 80% of households feel negatively and people are finding loopholes to tax collection. You can collect only 60% of intended taxes.'
 
 const initial = [25, 30, 16, 10]
-const roundDurationMs = 3 * 60 * 1000
+const roundDurationMs = 2 * 60 * 1000
 const disasters = [
   { name: 'Tornado', impact: 'Homes across State CapaCity have collapsed.' },
   { name: 'Flood', impact: 'Floodwater has spread across the southern district.' },
@@ -125,7 +125,7 @@ const tutorialSlides: { title: string; body?: string; callouts?: readonly (reado
   },
   {
     title: 'When disaster strikes',
-    body: "Now that you've spent so long improving state capacity, let's put it to the test: Every three minutes, disaster will strike. Choose the best response. Remember, your response to a disaster will affect your ability to respond effectively to the next",
+    body: "Now that you've spent so long improving state capacity, let's put it to the test: Every two minutes, disaster will strike. Choose the best response. Remember, your response to a disaster will affect your ability to respond effectively to the next",
   },
 ]
 
@@ -144,7 +144,15 @@ function Illustration() {
 
 type CensusField = { label: string; result: string }
 
-type RoundHistory = { score: number; metrics: number[]; spending: number; budgetFunded: boolean }
+type RoundHistory = {
+  score: number
+  metrics: number[]
+  spending: number
+  budgetFunded: boolean
+  happiness: number
+  revenueEarned: number
+  publicGoods: number
+}
 
 const capacityScore = (metrics: number[], rebellionPenalty: number, unrestPenalty: number) =>
   clamp(clamp(metrics.reduce((sum, value) => sum + value, 0) / metrics.length - rebellionPenalty) - unrestPenalty)
@@ -211,6 +219,7 @@ export default function App() {
     () => projectHouseholdTaxes(taxCollection.savings, tax, expectedTaxEvaders, taxCrisis),
     [taxCollection.savings, tax, expectedTaxEvaders, taxCrisis],
   )
+  const populationHappiness = summarizeCensus(taxCollection.savings, tax, happinessBonus).satisfaction
   const taxEvaders = taxPlan.evaders
   const revenue = taxPlan.totalPaid
   const spend = publicSpend + enforcement + info
@@ -236,6 +245,16 @@ export default function App() {
   }, 0) / disasters.length)
   const shown = done ? history[history.length - 1].metrics : metrics
   const crisis = unhappyHouseholds > 7 || taxCrisis
+  const capacitySeries = history.map(entry => entry.score)
+  const happinessSeries = history.map(entry => entry.happiness)
+  const maximumCapacity = capacitySeries.length ? Math.max(...capacitySeries) : 0
+  const minimumCapacity = capacitySeries.length ? Math.min(...capacitySeries) : 0
+  const totalRevenueEarned = taxCollection.total
+  const totalRevenueSpent = history.reduce((total, entry) => total + entry.spending, 0) + upgradeCosts + policeHires * policeHiringCost + censusOfficials * censusOfficialCost
+  const publicGoodsProvided = fundedServices.length
+  const averageHappiness = happinessSeries.length ? happinessSeries.reduce((total, value) => total + value, 0) / happinessSeries.length : populationHappiness
+  const leadershipRating = clamp(finalScore * 0.65 + averageHappiness * 0.35)
+  const happinessPoints = happinessSeries.map((value, index) => `${index * 50 + 10},${100 - value}`).join(' ')
 
   useEffect(() => {
     const dialog = tutorialPanel.current
@@ -259,6 +278,9 @@ export default function App() {
       score: clamp(capacityScore(roundMetrics, rebellionPenalty, unrestCapacityPenalty) + capacityAdjustment),
       spending: canCommitRound ? spend : 0,
       budgetFunded: canCommitRound,
+      happiness: populationHappiness,
+      revenueEarned: taxCollection.total,
+      publicGoods: fundedServices.length,
     }
     setHistory(current => current.length === history.length ? [...current, result] : current)
   }, [roundsDue, done, disasterPending, capacityAdjustment, history.length, canCommitRound, metrics, serviceHappiness, lawCapacityFromHires, dataCapacityFromHires, rebellionPenalty, unrestCapacityPenalty, spend])
@@ -267,6 +289,11 @@ export default function App() {
     const dialog = disasterPanel.current
     if (disasterPending && dialog && !dialog.open) dialog.showModal()
   }, [disasterPending])
+
+  useEffect(() => {
+    const dialog = panel.current
+    if (done && dialog && !dialog.open) dialog.showModal()
+  }, [done])
 
   const paychecksDue = Math.floor(termElapsedMs / householdPayIntervalMs)
   useEffect(() => {
@@ -454,9 +481,12 @@ export default function App() {
             { label: 'Revenue', value: formatDollars(stateFunds), color: '#ffd465', path: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zm0 4v10m2-8h-3a1.5 1.5 0 0 0 0 3h2a1.5 1.5 0 0 1 0 3h-3' },
             ...['Services', 'Law Enforcement', 'Data'].map((label, i) => ({ label, value: shown[i + 1], color: ['#e798ff', '#9ed8ff', '#c8b1ff'][i], path: icons[i + 1] })),
             { label: 'Capacity', value: done ? finalScore : score, color: '#ffe6a6', path: 'm12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z' },
-          ].map(stat => <button key={stat.label} type="button" aria-haspopup="dialog" aria-label={`${stat.label}: ${stat.value}. ${done ? 'View results' : 'Open policy controls'}`} title={done ? 'View results' : 'Open policy controls'} onClick={() => stat.label === 'Services' ? servicesPanel.current?.showModal() : stat.label === 'Revenue' ? revenuePanel.current?.showModal() : stat.label === 'Law Enforcement' ? lawPanel.current?.showModal() : stat.label === 'Data' ? dataPanel.current?.showModal() : panel.current?.showModal()} className="flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded-lg border-2 border-[#171c14] bg-linear-to-b from-[#363b2f] to-[#171d16] px-2 text-left shadow-[inset_0_1px_#687157] hover:border-[#a79a69] focus-visible:outline-[#fff4b0]">
-            <span className="shrink-0 drop-shadow-[0_2px_1px_#000]" style={{ color: stat.color }}><Icon path={stat.path} /></span><span className="min-w-0"><span className="block text-sm leading-tight text-[#e0e7d5]">{stat.label}</span><span className="block font-game text-sm leading-tight whitespace-nowrap text-white [text-shadow:0_2px_#000]">{stat.value}</span></span>
-          </button>)}
+          ].map(stat => {
+            const content = <><span className="shrink-0 drop-shadow-[0_2px_1px_#000]" style={{ color: stat.color }}><Icon path={stat.path} /></span><span className="min-w-0"><span className="block text-sm leading-tight text-[#e0e7d5]">{stat.label}</span><span className="block font-game text-sm leading-tight whitespace-nowrap text-white [text-shadow:0_2px_#000]">{stat.value}</span></span></>
+            const className = "flex min-h-11 min-w-0 items-center gap-2 rounded-lg border-2 border-[#171c14] bg-linear-to-b from-[#363b2f] to-[#171d16] px-2 text-left shadow-[inset_0_1px_#687157]"
+            if (stat.label === 'Capacity') return <div key={stat.label} aria-label={`${stat.label}: ${stat.value}`} className={className}>{content}</div>
+            return <button key={stat.label} type="button" aria-haspopup="dialog" aria-label={`${stat.label}: ${stat.value}. ${done ? 'View results' : 'Open policy controls'}`} title={done ? 'View results' : 'Open policy controls'} onClick={() => stat.label === 'Services' ? servicesPanel.current?.showModal() : stat.label === 'Revenue' ? revenuePanel.current?.showModal() : stat.label === 'Law Enforcement' ? lawPanel.current?.showModal() : dataPanel.current?.showModal()} className={`${className} cursor-pointer hover:border-[#a79a69] focus-visible:outline-[#fff4b0]`}>{content}</button>
+          })}
         </div>
       </div>
     </header>
@@ -591,9 +621,47 @@ export default function App() {
         </section>}
       </div>
     </dialog>
-    <dialog ref={panel} aria-label={done ? 'Term results' : 'Governance policies'} className="fixed inset-x-0 top-3 mx-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[1000px] overflow-y-auto rounded-xl border-2 border-[#272111] bg-[#f6edda] text-[#192c26] shadow-[0_12px_40px_#0009] backdrop:bg-black/55">
+    <dialog ref={panel} aria-label={done ? 'Term results' : 'Governance policies'} className={`fixed inset-0 m-auto max-h-[calc(100dvh-16px)] w-[calc(100%-16px)] overflow-y-auto rounded-xl border-4 border-[#171c14] text-[#192c26] shadow-[8px_8px_0_#11150f,0_12px_40px_#0009] backdrop:bg-black/70 ${done ? 'max-w-[1120px] bg-[#17251f]' : 'max-w-[1000px] bg-[#f6edda]'}`}>
       <main className="mx-auto px-4 pt-4 pb-5 sm:px-6">
         <div className="mb-3 flex justify-end"><button type="button" autoFocus onClick={() => panel.current?.close()} className="min-h-11 rounded-lg border-2 border-[#674925] bg-[#ffe091] px-4 font-game text-sm text-[#3a280e]">Close <span aria-hidden="true">×</span></button></div>
+        {done && <section aria-labelledby="results-heading" className="overflow-hidden border-4 border-[#11150f] bg-[#263a2d] text-[#fff3dd] shadow-[inset_0_0_0_3px_#536345]">
+          <div className="border-b-4 border-[#11150f] bg-[#3f533b] px-5 py-5 sm:px-8">
+            <p className="font-mono text-xs font-bold tracking-[.22em] text-[#ffd465] uppercase">Term complete · final transmission</p>
+            <h1 id="results-heading" className="mt-1 font-game text-4xl tracking-wide text-[#fff1b8] [text-shadow:3px_3px_0_#11150f] sm:text-5xl">Leadership report</h1>
+            <p className="mt-2 max-w-2xl text-sm text-[#d7e1c9]">Your three-round record, rendered from the choices you made in State CapaCity.</p>
+          </div>
+          <div className="grid gap-4 p-4 sm:p-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(300px,.65fr)]">
+            <section aria-labelledby="happiness-heading" className="border-4 border-[#11150f] bg-[#17251f] p-4 shadow-[4px_4px_0_#11150f] sm:p-5">
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                <div><p className="font-mono text-[10px] tracking-[.18em] text-[#91b58b] uppercase">Population pulse</p><h2 id="happiness-heading" className="font-game text-2xl text-[#fff1b8]">Overall population happiness</h2></div>
+                <span className="font-game text-2xl text-[#ffd465]">{Math.round(averageHappiness)}%</span>
+              </div>
+              <div className="mt-4 border-2 border-[#536345] bg-[#0e1814] p-2">
+                <svg viewBox="0 0 120 110" role="img" aria-label={`Overall population happiness changed from ${happinessSeries[0]} to ${happinessSeries[happinessSeries.length - 1]} percent`} className="h-48 w-full">
+                  {[20, 40, 60, 80].map(line => <line key={line} x1="10" x2="110" y1={100 - line} y2={100 - line} stroke="#314a3a" strokeWidth="1" />)}
+                  <polyline points={happinessPoints} fill="none" stroke="#ffd465" strokeWidth="3" strokeLinejoin="bevel" strokeLinecap="square" />
+                  {happinessSeries.map((value, index) => <g key={`${value}-${index}`}><rect x={index * 50 + 7} y={97 - value} width="6" height="6" fill="#ff9f4a" /><text x={index * 50 + 10} y="108" textAnchor="middle" fill="#91b58b" fontSize="7">R{index + 1}</text></g>)}
+                </svg>
+                <div className="mt-1 flex justify-between font-mono text-[10px] text-[#91b58b]"><span>0</span><span>50</span><span>100</span></div>
+              </div>
+            </section>
+            <section aria-labelledby="rating-heading" className="flex flex-col justify-between border-4 border-[#11150f] bg-[#3f533b] p-4 shadow-[4px_4px_0_#11150f] sm:p-5">
+              <div><p className="font-mono text-[10px] tracking-[.18em] text-[#ffd465] uppercase">Executive assessment</p><h2 id="rating-heading" className="mt-1 font-game text-2xl text-[#fff1b8]">Overall leadership rating</h2></div>
+              <div className="my-5 text-center"><span className="font-game text-7xl leading-none text-[#ffd465] [text-shadow:4px_4px_0_#11150f]">{leadershipRating}</span><span className="ml-2 font-game text-2xl text-[#d7e1c9]">/100</span></div>
+              <p className="border-t-2 border-[#657658] pt-3 text-center text-sm text-[#d7e1c9]">Capacity and population happiness combined.</p>
+            </section>
+          </div>
+          <div className="grid grid-cols-2 gap-3 px-4 pb-4 sm:grid-cols-3 sm:px-6 lg:grid-cols-6">
+            {[
+              ['MAX CAPACITY', `${maximumCapacity}/100`, '#9ed8ff'],
+              ['MIN CAPACITY', `${minimumCapacity}/100`, '#c8b1ff'],
+              ['REVENUE EARNED', formatDollars(totalRevenueEarned), '#a9cf83'],
+              ['REVENUE SPENT', formatDollars(totalRevenueSpent), '#ff9f4a'],
+              ['PUBLIC GOODS', `${publicGoodsProvided}`, '#e798ff'],
+              ['FINAL CAPACITY', `${finalScore}/100`, '#ffd465'],
+            ].map(([label, value, color]) => <div key={label} className="border-2 border-[#536345] bg-[#17251f] p-3 shadow-[3px_3px_0_#11150f]"><p className="font-mono text-[9px] leading-tight text-[#91b58b]">{label}</p><p className="mt-2 break-words font-game text-xl leading-none" style={{ color }}>{value}</p></div>)}
+          </div>
+        </section>}
         <section className="relative isolate overflow-hidden rounded-2xl bg-[#184a3e] px-6 py-7 text-[#fffdf3] sm:px-9 sm:py-8">
           <Illustration /><div className="relative max-w-[570px] md:max-w-[56%]"><p className="text-sm font-bold tracking-[.16em] text-[#f0ce91] uppercase">The ruler’s desk</p>
             <h1 className="mt-2 font-display text-4xl leading-[1.08] sm:text-5xl">{done ? 'Your term in review' : 'Build a stronger state.'}</h1>

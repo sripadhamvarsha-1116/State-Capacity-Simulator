@@ -33,17 +33,43 @@ const serviceRotations = [
 ] as const
 const serviceOptions = serviceRotations.flat()
 type Service = (typeof serviceOptions)[number]
+const serviceCapacityGain = (cost: number) => Math.floor(cost / 100_000)
 const taxCrisisMessage = 'Frustration is high. Over 80% of households feel negatively and people are finding loopholes to tax collection. You can collect only 60% of intended taxes.'
 
 const initial = [25, 30, 16, 10]
-const roundDurationMs = 5 * 60 * 1000
+const roundDurationMs = 3 * 60 * 1000
 const disasters = [
   { name: 'Tornado', impact: 'Homes across State CapaCity have collapsed.' },
   { name: 'Flood', impact: 'Floodwater has spread across the southern district.' },
   { name: 'Earthquake', impact: 'The ground has cracked across the city.' },
 ] as const
+const rebuildCost = 600_000
+const householdRepairCost = 150_000
+const aftermathCapacityLoss = 10
+const tornadoResponses = {
+  volunteer: { label: 'Gather a volunteer disaster relief crew', detail: 'Requires 40 capacity · −5 capacity · −5 happiness', capacity: -5, happiness: -5, result: 'Volunteers repaired the houses.' },
+  rebuild: { label: 'Rebuild the infrastructure', detail: '$600,000 · +10 capacity · +10 happiness', capacity: 10, happiness: 10, result: 'The town rebuilt its infrastructure and repaired the houses.' },
+  nothing: { label: 'Do nothing', detail: 'Households pay for repairs · −20 happiness', capacity: 0, happiness: -20, result: 'Residents rebuilt their homes using their own savings.' },
+} as const
+type TornadoResponse = keyof typeof tornadoResponses
+
+const floodResponses = {
+  seawalls: { label: 'Build seawalls', detail: '$400,000 · +5 happiness · +3 capacity', cost: 400_000, householdCost: 0, minCapacity: 0, happiness: 5, capacity: 3, result: 'The town built seawalls for $400,000. Happiness rose by 5 and state capacity rose by 3.' },
+  officers: { label: 'Officers assemble crews', detail: '$120,000 · Requires 30 capacity · −2 capacity', cost: 120_000, householdCost: 0, minCapacity: 30, happiness: 0, capacity: -2, result: 'Officers assembled crews for $120,000. State capacity fell by 2.' },
+  nothing: { label: 'Do nothing', detail: 'Up to $300,000 per household · −10 capacity', cost: 0, householdCost: 300_000, minCapacity: 0, happiness: 0, capacity: -10, result: 'Households paid up to $300,000 each from savings. State capacity fell by 10.' },
+} as const
+const earthquakeResponses = {
+  rebuild: { ...floodResponses.seawalls, label: 'Rebuild damaged infrastructure', result: 'The town rebuilt damaged infrastructure for $400,000. Happiness rose by 5 and state capacity rose by 3.' },
+  officers: { ...floodResponses.officers, label: 'Officers assemble rescue crews', result: 'Officers assembled rescue crews for $120,000. State capacity fell by 2.' },
+  nothing: { ...floodResponses.nothing, result: 'Households paid up to $300,000 each for earthquake repairs. State capacity fell by 10.' },
+} as const
+type FloodResponse = keyof typeof floodResponses
+type EarthquakeResponse = keyof typeof earthquakeResponses
+type RecoveryOutcome = (typeof floodResponses)[FloodResponse] | (typeof earthquakeResponses)[EarthquakeResponse]
+
 const serviceRotationMs = 5 * 60 * 1000
-const taxCollectionCooldownMs = 10 * 60 * 1000
+const taxCollectionCooldownMs = 5 * 60 * 1000
+const startingTreasury = 100_000
 const initialTaxCollection = {
   total: 0,
   lastAmount: 0,
@@ -64,6 +90,44 @@ const formatDollars = new Intl.NumberFormat('en-US', {
 const formatCountdown = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 const getServiceOffers = (elapsedMs: number): readonly Service[] =>
   serviceRotations[Math.floor(elapsedMs / serviceRotationMs) % serviceRotations.length]
+
+const tutorialSlides: { title: string; body?: string; callouts?: readonly (readonly [string, string])[] }[] = [
+  {
+    title: 'Welcome to State CapaCity!',
+    body: "You are the newly elected mayor of this town, and it's your job to make sure things are running smoothly. Do this by maximizing your state capacity.",
+  },
+  { title: 'But what is state capacity anyway?', body: '' },
+  {
+    title: "In simple terms, state capacity is a government or leader's ability to get stuff done.",
+    body: 'This can come through passing policy, delivering public services, improving legibility, or collecting taxes.',
+  },
+  {
+    title: 'Remember, everything comes at a trade off.',
+    body: "State capacity requires both resources from the government and co-operation from the public. For example, you might be tempted apply high tax rates to your subjects, but they'll be less incentivized to help you out when you need it. It's all about balance!",
+  },
+  {
+    title: 'Your mayor’s dashboard',
+    callouts: [
+      ['Revenue', 'Check your treasury, set the tax rate, and collect taxes every five minutes.'],
+      ['Services', 'Fund upgrades that raise household happiness and state capacity.'],
+      ['Law Enforcement', 'Hire police officers to strengthen enforcement and reduce tax evasion.'],
+      ['Data', 'Hire census officials, run a census, and ask for door-to-door donations.'],
+      ['Capacity', 'Review your score and adjust your policy budgets.'],
+    ],
+  },
+  {
+    title: 'Explore the town',
+    callouts: [
+      ['+ and −', 'Zoom in or out. Use the slider to set the zoom level directly.'],
+      ['Map', 'Drag to move around. Hover over a house to see its happiness, savings, and salary.'],
+      ['Round timer', 'Check how long you have before the next disaster.'],
+    ],
+  },
+  {
+    title: 'When disaster strikes',
+    body: "Now that you've spent so long improving state capacity, let's put it to the test: Every three minutes, disaster will strike. Choose the best response. Remember, your response to a disaster will affect your ability to respond effectively to the next",
+  },
+]
 
 function Icon({ path }: { path: string }) {
   return <svg aria-hidden="true" viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg>
@@ -86,12 +150,18 @@ const capacityScore = (metrics: number[], rebellionPenalty: number, unrestPenalt
   clamp(clamp(metrics.reduce((sum, value) => sum + value, 0) / metrics.length - rebellionPenalty) - unrestPenalty)
 
 export default function App() {
+  const tutorialPanel = useRef<HTMLDialogElement>(null)
+  const [tutorialIndex, setTutorialIndex] = useState(0)
+  const tutorialSlide = tutorialSlides[tutorialIndex]
+  const tutorialActive = tutorialIndex < tutorialSlides.length
   const panel = useRef<HTMLDialogElement>(null)
+  const disasterPanel = useRef<HTMLDialogElement>(null)
   const revenuePanel = useRef<HTMLDialogElement>(null)
   const servicesPanel = useRef<HTMLDialogElement>(null)
   const lawPanel = useRef<HTMLDialogElement>(null)
   const dataPanel = useRef<HTMLDialogElement>(null)
   const [censusOfficials, setCensusOfficials] = useState(0)
+  const [donations, setDonations] = useState(0)
   const [censusReport, setCensusReport] = useState<CensusField[] | null>(null)
   const [censusMessage, setCensusMessage] = useState('')
   const [policeHires, setPoliceHires] = useState(0)
@@ -102,22 +172,36 @@ export default function App() {
   const [termElapsedMs, setTermElapsedMs] = useState(0)
   const [values, setValues] = useState(initial)
   const [history, setHistory] = useState<RoundHistory[]>([])
+  const [tornadoResponse, setTornadoResponse] = useState<TornadoResponse | null>(null)
+  const [floodResponse, setFloodResponse] = useState<FloodResponse | null>(null)
+  const [earthquakeResponse, setEarthquakeResponse] = useState<EarthquakeResponse | null>(null)
+  const [disasterMessage, setDisasterMessage] = useState('')
   const [taxCollection, setTaxCollection] = useState(initialTaxCollection)
   const [remainingSeconds, setRemainingSeconds] = useState(0)
   const [tax, publicSpend, enforcement, info] = values
   const fundedUpgrades = serviceOptions.filter(service => fundedServices.includes(service.id))
   const upgradeCosts = fundedUpgrades.reduce((total, service) => total + service.cost, 0)
   const serviceHappiness = fundedUpgrades.reduce((total, service) => total + service.happiness, 0)
+  const serviceCapacity = fundedUpgrades.reduce((total, service) => total + serviceCapacityGain(service.cost), 0)
+  const tornadoOutcome = tornadoResponse ? tornadoResponses[tornadoResponse] : null
+  const floodOutcome = floodResponse ? floodResponses[floodResponse] : null
+  const earthquakeOutcome = earthquakeResponse ? earthquakeResponses[earthquakeResponse] : null
+  const happinessBonus = serviceHappiness + (tornadoOutcome?.happiness ?? 0) + (floodOutcome?.happiness ?? 0) + (earthquakeOutcome?.happiness ?? 0)
+  const disasterCapacityChange = (tornadoOutcome ? tornadoOutcome.capacity - aftermathCapacityLoss : 0) + (floodOutcome?.capacity ?? 0)
+  const tornadoPending = history.length > 0 && tornadoResponse === null
+  const floodPending = history.length > 1 && floodResponse === null
+  const earthquakePending = history.length === disasters.length && earthquakeResponse === null
+  const disasterPending = tornadoPending || floodPending || earthquakePending
   const complianceBoost = fundedUpgrades.reduce((total, service) => total + service.compliance, 0)
   const policeOfficers = policeHires * officersPerHire
   const policeEvasionReduction = Math.floor(policeOfficers / 10)
-  const done = history.length === disasters.length
+  const done = history.length === disasters.length && !disasterPending
   const round = Math.min(disasters.length, history.length + 1)
   const roundsDue = Math.floor(termElapsedMs / roundDurationMs)
   const lastDisaster = disasters[history.length - 1]
   const nextDisasterCountdown = formatCountdown(Math.ceil(Math.max(0, round * roundDurationMs - termElapsedMs) / 1000))
-  const qualityOfLife = clamp(25 + publicSpend * 1.35 + info * 0.8 - tax * 0.75 + serviceHappiness)
-  const unhappyHouseholds = clamp(Math.round((tax / 50) * 9 + Math.max(0, 55 - qualityOfLife) * 0.12 + (qualityOfLife < 45 ? 3 : 0) - serviceHappiness / 4), 0, 15)
+  const qualityOfLife = clamp(25 + publicSpend * 1.35 + info * 0.8 - tax * 0.75 + happinessBonus)
+  const unhappyHouseholds = clamp(Math.round((tax / 50) * 9 + Math.max(0, 55 - qualityOfLife) * 0.12 + (qualityOfLife < 45 ? 3 : 0) - happinessBonus / 4), 0, 15)
   const brokeHouseholds = taxCollection.savings.filter(balance => balance === 0).length
   const unhappyRatio = Math.max(unhappyHouseholds / 15, brokeHouseholds / taxCollection.savings.length)
   const taxCrisis = unhappyRatio > 0.8
@@ -132,7 +216,7 @@ export default function App() {
   const spend = publicSpend + enforcement + info
   const balance = revenue - spend
   const committedSpending = history.reduce((total, entry) => total + entry.spending, 0)
-  const stateFunds = taxCollection.total - committedSpending - upgradeCosts - policeHires * policeHiringCost - censusOfficials * censusOfficialCost
+  const stateFunds = startingTreasury + taxCollection.total + donations - committedSpending - upgradeCosts - (tornadoResponse === 'rebuild' ? rebuildCost : 0) - (floodOutcome?.cost ?? 0) - (earthquakeOutcome?.cost ?? 0) - policeHires * policeHiringCost - censusOfficials * censusOfficialCost
   const canCommitRound = balance >= 0 && stateFunds >= spend
   const rebellionPenalty = Math.max(0, tax - 30) * 2
   const lawCapacityFromHires = policeHires * 4
@@ -144,31 +228,45 @@ export default function App() {
     clamp(info * 5.1 + dataCapacityFromHires),
   ], [revenue, publicSpend, serviceHappiness, enforcement, info, lawCapacityFromHires, dataCapacityFromHires])
   const unrestCapacityPenalty = clamp(Math.round(unhappyRatio * 18 + taxEvaders * 0.35), 0, 30)
-  const score = capacityScore(metrics, rebellionPenalty, unrestCapacityPenalty)
-  const finalScore = Math.round(history.reduce((total, entry) => total + entry.score, 0) / disasters.length)
+  const capacityAdjustment = serviceCapacity + disasterCapacityChange
+  const score = clamp(capacityScore(metrics, rebellionPenalty, unrestCapacityPenalty) + capacityAdjustment)
+  const finalScore = Math.round(history.reduce((total, entry, index) => {
+    const earthquakeAdjustment = index === disasters.length - 1 ? earthquakeOutcome?.capacity ?? 0 : 0
+    return total + clamp(entry.score + earthquakeAdjustment)
+  }, 0) / disasters.length)
   const shown = done ? history[history.length - 1].metrics : metrics
   const crisis = unhappyHouseholds > 7 || taxCrisis
 
   useEffect(() => {
-    if (done) return
+    const dialog = tutorialPanel.current
+    if (tutorialActive && dialog && !dialog.open) dialog.showModal()
+  }, [tutorialActive])
+
+  useEffect(() => {
+    if (done || tutorialActive) return
     const timer = window.setInterval(() => {
       const elapsedMs = Math.min(disasters.length * roundDurationMs, Math.max(0, Date.now() - termStartedAt))
       setTermElapsedMs(elapsedMs)
     }, 250)
     return () => window.clearInterval(timer)
-  }, [termStartedAt, done])
+  }, [termStartedAt, done, tutorialActive])
 
   useEffect(() => {
-    if (done || history.length >= roundsDue) return
+    if (done || disasterPending || history.length >= roundsDue) return
     const roundMetrics = canCommitRound ? metrics : [metrics[0], clamp(serviceHappiness), clamp(lawCapacityFromHires), clamp(dataCapacityFromHires)]
     const result = {
       metrics: roundMetrics,
-      score: capacityScore(roundMetrics, rebellionPenalty, unrestCapacityPenalty),
+      score: clamp(capacityScore(roundMetrics, rebellionPenalty, unrestCapacityPenalty) + capacityAdjustment),
       spending: canCommitRound ? spend : 0,
       budgetFunded: canCommitRound,
     }
     setHistory(current => current.length === history.length ? [...current, result] : current)
-  }, [roundsDue, done, history.length, canCommitRound, metrics, serviceHappiness, lawCapacityFromHires, dataCapacityFromHires, rebellionPenalty, unrestCapacityPenalty, spend])
+  }, [roundsDue, done, disasterPending, capacityAdjustment, history.length, canCommitRound, metrics, serviceHappiness, lawCapacityFromHires, dataCapacityFromHires, rebellionPenalty, unrestCapacityPenalty, spend])
+
+  useEffect(() => {
+    const dialog = disasterPanel.current
+    if (disasterPending && dialog && !dialog.open) dialog.showModal()
+  }, [disasterPending])
 
   const paychecksDue = Math.floor(termElapsedMs / householdPayIntervalMs)
   useEffect(() => {
@@ -214,7 +312,7 @@ export default function App() {
       return
     }
     setFundedServices(current => current.includes(service.id) ? current : [...current, service.id])
-    setServiceMessage('Upgrade funded. Household happiness and willingness to pay taxes increased.')
+    setServiceMessage(`Upgrade funded. +${serviceCapacityGain(service.cost)} state capacity. Household happiness and willingness to pay taxes increased.`)
   }
 
   const hirePolice = () => {
@@ -228,7 +326,7 @@ export default function App() {
   }
 
   const collectCensus = () => {
-    const census = summarizeCensus(taxCollection.savings, tax, serviceHappiness)
+    const census = summarizeCensus(taxCollection.savings, tax, happinessBonus)
     const access = ((done ? finalScore : score) + shown[3]) / 2
     const fields = [
       { label: 'Population size', value: `${census.population.toLocaleString()} residents`, required: 30 },
@@ -245,6 +343,19 @@ export default function App() {
     })))
   }
 
+  const askForDonations = () => {
+    if (done) return
+    if (score < 10) {
+      setCensusMessage('You need at least 10 state capacity to collect donations.')
+      return
+    }
+
+    const baseDonation = score >= 80 ? 100_000 : score >= 50 ? 75_000 : score >= 30 ? 55_000 : 30_000
+    const amount = baseDonation + censusOfficials * 10_000
+    setDonations(current => current + amount)
+    setCensusMessage(`Door-to-door donations added ${formatDollars(amount)} to the treasury.`)
+  }
+
   const hireCensusOfficial = () => {
     if (done) return
     if (stateFunds < censusOfficialCost) {
@@ -255,14 +366,77 @@ export default function App() {
     setCensusMessage('Census official hired. Collect a new census for an updated report.')
   }
 
+  const respondToTornado = (response: TornadoResponse) => {
+    if (!tornadoPending) return
+    if (response === 'volunteer' && score < 40) {
+      setDisasterMessage('sorry, nobody came to help.')
+      return
+    }
+    if (response === 'rebuild' && stateFunds < rebuildCost) {
+      setDisasterMessage('Sorry, insignificant funds')
+      return
+    }
+
+    setTaxCollection(current => ({
+      ...current,
+      savings: current.savings.map(balance => Math.max(0, balance - householdRepairCost)),
+    }))
+    setTornadoResponse(response)
+    setDisasterMessage('')
+    disasterPanel.current?.close()
+  }
+
+  const applyRecovery = (outcome: RecoveryOutcome) => {
+    if (score < outcome.minCapacity) {
+      setDisasterMessage('Nobody showed up.')
+      return false
+    }
+    if (stateFunds < outcome.cost) {
+      setDisasterMessage('Sorry, insignificant funds')
+      return false
+    }
+
+    if (outcome.householdCost > 0) {
+      setTaxCollection(current => ({
+        ...current,
+        savings: current.savings.map(balance => Math.max(0, balance - outcome.householdCost)),
+      }))
+    }
+    setDisasterMessage('')
+    disasterPanel.current?.close()
+    return true
+  }
+
+  const respondToFlood = (response: FloodResponse) => {
+    if (floodPending && applyRecovery(floodResponses[response])) setFloodResponse(response)
+  }
+
+  const respondToEarthquake = (response: EarthquakeResponse) => {
+    if (earthquakePending && applyRecovery(earthquakeResponses[response])) setEarthquakeResponse(response)
+  }
+
+  const disasterChoices = earthquakePending
+    ? (Object.keys(earthquakeResponses) as EarthquakeResponse[]).map(key => ({ ...earthquakeResponses[key], choose: () => respondToEarthquake(key) }))
+    : floodPending
+      ? (Object.keys(floodResponses) as FloodResponse[]).map(key => ({ ...floodResponses[key], choose: () => respondToFlood(key) }))
+      : (Object.keys(tornadoResponses) as TornadoResponse[]).map(key => ({ ...tornadoResponses[key], choose: () => respondToTornado(key) }))
+
+  const disasterTitle = earthquakePending ? 'Oh no! An earthquake has struck!' : floodPending ? 'Oh no! The city is flooding!' : 'Oh no! Disaster has struck!'
+  const lastDisasterOutcome = [tornadoOutcome, floodOutcome, earthquakeOutcome][history.length - 1]
+
   const restartTerm = () => {
     setHistory([])
+    setTornadoResponse(null)
+    setFloodResponse(null)
+    setEarthquakeResponse(null)
+    setDisasterMessage('')
     setValues(initial)
     setFundedServices([])
     setServiceMessage('')
     setPoliceHires(0)
     setLawMessage('')
     setCensusOfficials(0)
+    setDonations(0)
     setCensusReport(null)
     setCensusMessage('')
     setTaxCollection(initialTaxCollection)
@@ -287,11 +461,62 @@ export default function App() {
       </div>
     </header>
     {!done && taxCrisis && <p role="alert" className="shrink-0 border-b border-[#bc7852] bg-[#6f241c] px-4 py-2 text-sm font-semibold text-[#fff3dd]">{taxCrisisMessage}</p>}
-    {lastDisaster && <p role="alert" className="shrink-0 border-b border-[#9b7044] bg-[#403125] px-4 py-2 text-sm text-[#fff3dd]">
-      <strong>{lastDisaster.name} · Round {history.length} ended.</strong> {lastDisaster.impact}
+    {history.length === 1 && tornadoResponse === 'nothing' ? (
+      <div role="status" className="relative z-10 mx-4 my-3 shrink-0 border-4 border-[#f1cb72] bg-[#252819] px-3 py-2 font-mono text-sm text-[#fff3dd] shadow-[4px_4px_0_#11150f,inset_0_0_0_2px_#6d5938] sm:self-start">
+        <p className="font-bold uppercase tracking-widest text-[#ffd465]">Homes rebuilt</p>
+        <p>{tornadoResponses.nothing.result} Each household paid up to {formatDollars(householdRepairCost)}.</p>
+        <p className="mt-1 text-[#ffc4a6]">−20 happiness · −{aftermathCapacityLoss} state capacity</p>
+      </div>
+    ) : lastDisaster && <p role="alert" className="shrink-0 border-b border-[#9b7044] bg-[#403125] px-4 py-2 text-sm text-[#fff3dd]">
+      <strong>{lastDisaster.name} · Round {history.length} ended.</strong> {lastDisasterOutcome?.result ?? lastDisaster.impact}
+      {history.length === 2 && floodOutcome && ' The floodwater has receded.'}
+      {earthquakeOutcome && ' The ground cracks have been repaired.'}
+      {history.length === 1 && tornadoOutcome && ' Households used up to $150,000 each from savings for repairs, and the aftermath cost 10 capacity.'}
       {!history[history.length - 1].budgetFunded && ' That round’s budget was unfunded.'}
     </p>}
-    <CityMap disasterCount={history.length} taxRate={tax} savings={taxCollection.savings} serviceHappiness={serviceHappiness} />
+    <CityMap housesDestroyed={tornadoPending} flooded={floodPending} groundCracked={earthquakePending} taxRate={tax} savings={taxCollection.savings} serviceHappiness={happinessBonus} />
+    <dialog ref={tutorialPanel} aria-labelledby="tutorial-title" onCancel={event => event.preventDefault()} className="fixed inset-0 m-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[520px] overflow-y-auto bg-transparent p-1 text-[#fff3dd] backdrop:bg-black/60">
+      {tutorialSlide && <div className="city-map-callout px-6 py-5 sm:px-8 sm:py-7">
+        <div aria-live="polite">
+          <p className="font-mono text-xs font-bold tracking-widest text-[#ffd465] uppercase">Slide {tutorialIndex + 1} of {tutorialSlides.length}</p>
+          <h2 id="tutorial-title" className="mt-2 font-game text-2xl leading-tight text-[#ffebba]">{tutorialSlide.title}</h2>
+          {tutorialSlide.body && <p className="mt-3 leading-relaxed">{tutorialSlide.body}</p>}
+          {tutorialSlide.callouts && <dl className="mt-3 grid gap-2">
+            {tutorialSlide.callouts.map(([label, description]) => <div key={label} className="border-l-4 border-[#a87548] bg-[#353324] px-3 py-1.5">
+              <dt className="font-game text-sm text-[#ffd465]">{label}</dt>
+              <dd className="text-sm leading-snug">{description}</dd>
+            </div>)}
+          </dl>}
+        </div>
+        <div className="mt-5 flex justify-between gap-3">
+          <button type="button" disabled={tutorialIndex === 0} onClick={() => setTutorialIndex(tutorialIndex - 1)} className="min-h-11 border-2 border-[#88602e] bg-[#282e22] px-4 font-game text-sm disabled:opacity-50">Back</button>
+          <button type="button" onClick={() => {
+            if (tutorialIndex === tutorialSlides.length - 1) {
+              setTermStartedAt(Date.now())
+              tutorialPanel.current?.close()
+            }
+            setTutorialIndex(tutorialIndex + 1)
+          }} className="min-h-11 border-2 border-[#88602e] bg-[#ffe091] px-4 font-game text-sm text-[#362009] shadow-[3px_3px_0_#11150f]">
+            {tutorialIndex === tutorialSlides.length - 1 ? 'Start game' : 'Next'}
+          </button>
+        </div>
+      </div>}
+    </dialog>
+    <dialog ref={disasterPanel} aria-labelledby="disaster-heading" aria-describedby="disaster-description" onCancel={event => event.preventDefault()} className="fixed inset-0 m-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[480px] overflow-y-auto rounded-xl border-2 border-[#9b7044] bg-[#403125] p-5 text-[#fff3dd] shadow-[0_12px_40px_#0009] backdrop:bg-black/35 sm:p-6">
+      <h2 id="disaster-heading" className="font-game text-2xl text-[#ffebba]">{disasterTitle}</h2>
+      <p id="disaster-description" className="mt-1 text-sm">use your state capacity to solve</p>
+      <p className="mt-3 text-sm">Capacity <strong>{score}</strong> · Treasury <strong>{formatDollars(stateFunds)}</strong></p>
+      <div className="mt-4 grid gap-2">
+        {disasterChoices.map(choice => (
+          <button key={choice.label} type="button" onClick={choice.choose} className="rounded-lg border border-[#9b7044] bg-[#282e22] px-3 py-2 text-left hover:bg-[#49523a] focus-visible:outline-[#fff4b0]">
+            <span className="block font-semibold">{choice.label}</span>
+            <span className="block text-sm text-[#e0e7d5]">{choice.detail}</span>
+          </button>
+        ))}
+      </div>
+      {tornadoPending && <p className="mt-3 text-sm">After your response, each household spends up to $150,000 from savings, and state capacity falls by 10 points.</p>}
+      {disasterMessage && <p role="alert" className="mt-3 rounded-lg bg-[#6f241c] px-3 py-2 text-sm">{disasterMessage}</p>}
+    </dialog>
     <dialog ref={servicesPanel} aria-labelledby="services-heading" onClose={() => setServiceMessage('')} className="fixed inset-x-0 top-3 mx-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[560px] overflow-y-auto rounded-xl border-2 border-[#171c14] bg-linear-to-b from-[#49523a] to-[#282e22] text-[#e0e7d5] shadow-[inset_0_1px_#7c8660,0_12px_40px_#0009] backdrop:bg-black/55">
       <div className="p-4 sm:p-6">
         <div className="mb-4 flex items-start justify-between gap-3">
@@ -308,7 +533,7 @@ export default function App() {
             return <button key={service.id} type="button" disabled={done || funded} onClick={() => fundService(service)} className="flex min-h-12 items-center justify-between gap-3 rounded-lg border-2 border-[#171c14] bg-linear-to-b from-[#363b2f] to-[#171d16] px-3 py-2 text-left shadow-[inset_0_1px_#687157] hover:border-[#a79a69] disabled:opacity-65">
               <span>
                 <span className="block font-semibold">{service.label}</span>
-                <span className="block text-xs text-[#c4cbb7]">+{service.happiness} happiness · up to {service.compliance} fewer tax evaders</span>
+                <span className="block text-xs text-[#c4cbb7]">+{service.happiness} happiness · +{serviceCapacityGain(service.cost)} capacity · up to {service.compliance} fewer tax evaders</span>
               </span>
               <span className="shrink-0 font-game text-[#ffd465]">{funded ? 'Funded' : formatDollars(service.cost)}</span>
             </button>
@@ -349,6 +574,9 @@ export default function App() {
           <button type="button" onClick={collectCensus} className="min-h-11 rounded-lg border-2 border-[#674925] bg-[#ffe091] px-4 font-game text-sm text-[#3a280e]">Collect a census</button>
           <button type="button" disabled={done} onClick={hireCensusOfficial} className="min-h-11 rounded-lg border-2 border-[#171c14] bg-linear-to-b from-[#363b2f] to-[#171d16] px-3 py-2 text-left text-sm shadow-[inset_0_1px_#687157] hover:border-[#a79a69] disabled:opacity-65">
             Hire a census official <span className="ml-2 font-game text-[#ffd465]">{formatDollars(censusOfficialCost)}</span>
+          </button>
+          <button type="button" disabled={done} onClick={askForDonations} className="min-h-11 rounded-lg border-2 border-[#171c14] bg-linear-to-b from-[#363b2f] to-[#171d16] px-3 py-2 text-left text-sm shadow-[inset_0_1px_#687157] hover:border-[#a79a69] disabled:opacity-65">
+            Ask for door-to-door donations
           </button>
         </div>
         <p role="status" className="mt-3 text-sm text-[#ffebba]">{censusMessage}</p>

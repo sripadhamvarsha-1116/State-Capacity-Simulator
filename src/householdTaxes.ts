@@ -13,7 +13,7 @@ export const housePlacements: ReadonlyArray<readonly [number, number, number, nu
   [-8, 20, 0.72, Math.PI / 2], [8, 20, 0.72, -Math.PI / 2],
 ]
 
-export const householdPayIntervalMs = 7 * 60 * 1000
+export const householdPayIntervalMs = 5 * 60 * 1000
 const incomes = housePlacements.map((_, index) => 20_000 + ((index * 1373 + 6100) % 80_001))
 export const householdPaychecks = incomes.map(income => Math.round(income / 12))
 export const initialHouseholdSavings = incomes.map((income, index) =>

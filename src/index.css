@@ -8,6 +8,37 @@
 }
 
 @layer components {
+  .city-map-callout {
+    --pixel-corners: polygon(
+      8px 0, calc(100% - 8px) 0,
+      calc(100% - 8px) 4px, calc(100% - 4px) 4px, calc(100% - 4px) 8px, 100% 8px,
+      100% calc(100% - 8px), calc(100% - 4px) calc(100% - 8px),
+      calc(100% - 4px) calc(100% - 4px), calc(100% - 8px) calc(100% - 4px), calc(100% - 8px) 100%,
+      8px 100%, 8px calc(100% - 4px), 4px calc(100% - 4px), 4px calc(100% - 8px), 0 calc(100% - 8px),
+      0 8px, 4px 8px, 4px 4px, 8px 4px
+    );
+    isolation: isolate;
+    filter: drop-shadow(4px 4px 0 #11150f);
+  }
+
+  .city-map-callout::before,
+  .city-map-callout::after {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    clip-path: var(--pixel-corners);
+  }
+
+  .city-map-callout::before {
+    inset: 0;
+    background: linear-gradient(#482e29 4px, #3d2521 4px calc(100% - 4px), #321d1a calc(100% - 4px));
+  }
+
+  .city-map-callout::after {
+    inset: 4px;
+    background: #252819;
+  }
+
   .house-economy-label {
     position: absolute;
     z-index: 20;

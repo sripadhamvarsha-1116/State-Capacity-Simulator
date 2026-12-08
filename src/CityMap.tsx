@@ -7,8 +7,10 @@ const MAX_ZOOM = 2.6
 const ZOOM_STEP = 0.15
 const DRAG_THRESHOLD = 5
 
-export default function CityMap({ disasterCount, taxRate, savings, serviceHappiness }: {
-  disasterCount: number
+export default function CityMap({ housesDestroyed, flooded, groundCracked, taxRate, savings, serviceHappiness }: {
+  housesDestroyed: boolean
+  flooded: boolean
+  groundCracked: boolean
   taxRate: number
   savings: readonly number[]
   serviceHappiness: number
@@ -18,7 +20,7 @@ export default function CityMap({ disasterCount, taxRate, savings, serviceHappin
   const sceneRef = useRef<CitySceneController | null>(null)
   const dragRef = useRef<{ pointerId: number; x: number; y: number; moved: boolean } | null>(null)
   const latestEconomy = useRef({ taxRate, savings, serviceHappiness })
-  const latestDisasterCount = useRef(disasterCount)
+  const latestDisaster = useRef({ housesDestroyed, flooded, groundCracked })
   const [zoom, setZoom] = useState(1)
   const [sceneReady, setSceneReady] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -47,7 +49,7 @@ export default function CityMap({ disasterCount, taxRate, savings, serviceHappin
       const economy = latestEconomy.current
       scene.setEconomy(economy.taxRate, economy.savings)
       scene.setServiceHappiness(economy.serviceHappiness)
-      scene.setDisasterCount(latestDisasterCount.current)
+      scene.setDisaster(latestDisaster.current.housesDestroyed, latestDisaster.current.flooded, latestDisaster.current.groundCracked)
       setSceneReady(true)
     }).catch((error: unknown) => {
       if (!cancelled) console.error('Unable to load the city map.', error)
@@ -67,9 +69,9 @@ export default function CityMap({ disasterCount, taxRate, savings, serviceHappin
   }, [taxRate, savings, serviceHappiness])
 
   useEffect(() => {
-    latestDisasterCount.current = disasterCount
-    sceneRef.current?.setDisasterCount(disasterCount)
-  }, [disasterCount])
+    latestDisaster.current = { housesDestroyed, flooded, groundCracked }
+    sceneRef.current?.setDisaster(housesDestroyed, flooded, groundCracked)
+  }, [housesDestroyed, flooded, groundCracked])
 
   const applyZoom = (nextZoom: number) => {
     const boundedZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom))
@@ -160,9 +162,9 @@ export default function CityMap({ disasterCount, taxRate, savings, serviceHappin
     >
       <canvas ref={canvasRef} className="absolute inset-0 size-full" aria-label="Isometric view of State CapaCity" role="img" />
 
-      <div className="pointer-events-none absolute left-4 top-4 rounded-lg border border-[#f5e1ad]/50 bg-[#1d3028]/80 px-4 py-3 text-[#fff7df] shadow-lg backdrop-blur-sm sm:left-6 sm:top-6">
-        <p className="text-[10px] font-bold tracking-[.2em] text-[#eed184] uppercase">Capital district</p>
-        <h2 className="mt-0.5 font-game text-xl sm:text-2xl">State CapaCity</h2>
+      <div className="city-map-callout pointer-events-none absolute left-4 top-4 px-4 py-3 sm:left-6 sm:top-6">
+        <p className="text-[10px] font-bold tracking-[.2em] text-[#ffd465] uppercase">Capital district</p>
+        <h2 className="mt-0.5 font-game text-xl text-[#fff3dd] sm:text-2xl">State CapaCity</h2>
         <p className="mt-0.5 text-[10px] tracking-[.12em] text-[#e2dbc5] uppercase">Central province · 01</p>
       </div>
 

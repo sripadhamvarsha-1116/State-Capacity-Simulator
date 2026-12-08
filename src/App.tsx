@@ -69,6 +69,7 @@ type RecoveryOutcome = (typeof floodResponses)[FloodResponse] | (typeof earthqua
 
 const serviceRotationMs = 5 * 60 * 1000
 const taxCollectionCooldownMs = 5 * 60 * 1000
+const campaignCooldownMs = 4 * 60 * 1000
 const startingTreasury = 100_000
 const initialTaxCollection = {
   total: 0,
@@ -170,6 +171,7 @@ export default function App() {
   const dataPanel = useRef<HTMLDialogElement>(null)
   const [censusOfficials, setCensusOfficials] = useState(0)
   const [donations, setDonations] = useState(0)
+  const [campaignAvailableAt, setCampaignAvailableAt] = useState(0)
   const [censusReport, setCensusReport] = useState<CensusField[] | null>(null)
   const [censusMessage, setCensusMessage] = useState('')
   const [policeHires, setPoliceHires] = useState(0)
@@ -208,6 +210,7 @@ export default function App() {
   const roundsDue = Math.floor(termElapsedMs / roundDurationMs)
   const lastDisaster = disasters[history.length - 1]
   const nextDisasterCountdown = formatCountdown(Math.ceil(Math.max(0, round * roundDurationMs - termElapsedMs) / 1000))
+  const campaignRemainingSeconds = Math.max(0, Math.ceil((campaignAvailableAt - Date.now()) / 1000))
   const qualityOfLife = clamp(25 + publicSpend * 1.35 + info * 0.8 - tax * 0.75 + happinessBonus)
   const unhappyHouseholds = clamp(Math.round((tax / 50) * 9 + Math.max(0, 55 - qualityOfLife) * 0.12 + (qualityOfLife < 45 ? 3 : 0) - happinessBonus / 4), 0, 15)
   const brokeHouseholds = taxCollection.savings.filter(balance => balance === 0).length
@@ -371,7 +374,7 @@ export default function App() {
   }
 
   const askForDonations = () => {
-    if (done) return
+    if (done || Date.now() < campaignAvailableAt) return
     if (score < 10) {
       setCensusMessage('You need at least 10 state capacity to collect donations.')
       return
@@ -380,6 +383,7 @@ export default function App() {
     const baseDonation = score >= 80 ? 100_000 : score >= 50 ? 75_000 : score >= 30 ? 55_000 : 30_000
     const amount = baseDonation + censusOfficials * 10_000
     setDonations(current => current + amount)
+    setCampaignAvailableAt(Date.now() + campaignCooldownMs)
     setCensusMessage(`Door-to-door donations added ${formatDollars(amount)} to the treasury.`)
   }
 
@@ -464,6 +468,7 @@ export default function App() {
     setLawMessage('')
     setCensusOfficials(0)
     setDonations(0)
+    setCampaignAvailableAt(0)
     setCensusReport(null)
     setCensusMessage('')
     setTaxCollection(initialTaxCollection)
@@ -605,8 +610,8 @@ export default function App() {
           <button type="button" disabled={done} onClick={hireCensusOfficial} className="min-h-11 rounded-lg border-2 border-[#171c14] bg-linear-to-b from-[#363b2f] to-[#171d16] px-3 py-2 text-left text-sm shadow-[inset_0_1px_#687157] hover:border-[#a79a69] disabled:opacity-65">
             Hire a census official <span className="ml-2 font-game text-[#ffd465]">{formatDollars(censusOfficialCost)}</span>
           </button>
-          <button type="button" disabled={done} onClick={askForDonations} className="min-h-11 rounded-lg border-2 border-[#171c14] bg-linear-to-b from-[#363b2f] to-[#171d16] px-3 py-2 text-left text-sm shadow-[inset_0_1px_#687157] hover:border-[#a79a69] disabled:opacity-65">
-            Ask for door-to-door donations
+          <button type="button" disabled={done || campaignRemainingSeconds > 0} onClick={askForDonations} className="min-h-11 rounded-lg border-2 border-[#171c14] bg-linear-to-b from-[#363b2f] to-[#171d16] px-3 py-2 text-left text-sm shadow-[inset_0_1px_#687157] hover:border-[#a79a69] disabled:opacity-65">
+            {campaignRemainingSeconds > 0 ? `Campaign again in ${formatCountdown(campaignRemainingSeconds)}` : 'Ask for door-to-door donations'}
           </button>
         </div>
         <p role="status" className="mt-3 text-sm text-[#ffebba]">{censusMessage}</p>

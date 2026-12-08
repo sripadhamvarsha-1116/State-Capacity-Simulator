@@ -49,7 +49,8 @@ export default function CityMap({ housesDestroyed, flooded, groundCracked, taxRa
       const economy = latestEconomy.current
       scene.setEconomy(economy.taxRate, economy.savings)
       scene.setServiceHappiness(economy.serviceHappiness)
-      scene.setDisaster(latestDisaster.current.housesDestroyed, latestDisaster.current.flooded, latestDisaster.current.groundCracked)
+      const disaster = latestDisaster.current
+      scene.setDisasterCount(disaster.groundCracked ? 3 : disaster.flooded ? 2 : disaster.housesDestroyed ? 1 : 0)
       setSceneReady(true)
     }).catch((error: unknown) => {
       if (!cancelled) console.error('Unable to load the city map.', error)
@@ -70,7 +71,7 @@ export default function CityMap({ housesDestroyed, flooded, groundCracked, taxRa
 
   useEffect(() => {
     latestDisaster.current = { housesDestroyed, flooded, groundCracked }
-    sceneRef.current?.setDisaster(housesDestroyed, flooded, groundCracked)
+    sceneRef.current?.setDisasterCount(groundCracked ? 3 : flooded ? 2 : housesDestroyed ? 1 : 0)
   }, [housesDestroyed, flooded, groundCracked])
 
   const applyZoom = (nextZoom: number) => {

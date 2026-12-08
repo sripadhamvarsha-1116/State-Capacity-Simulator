@@ -1,4 +1,4 @@
-# Statecraft
+# State CapaCity
 
 A small React and TypeScript governance simulation. Balance tax revenue against public investment, enforcement, and information gathering across a three-round term.
 

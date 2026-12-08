@@ -473,9 +473,9 @@ export default function App() {
   }
 
   return <div className="flex h-dvh flex-col overflow-hidden bg-[#202820] bg-[radial-gradient(ellipse_at_top,#364333_0%,#202820_65%)] text-[#192c26]">
-    <header aria-label="Statecraft game HUD" className="relative z-10 shrink-0 border-b-4 border-[#11150f] bg-linear-to-b from-[#49523a] to-[#282e22] shadow-[inset_0_1px_#7c8660,0_5px_14px_#0006]">
+    <header aria-label="State CapaCity game HUD" className="relative z-10 shrink-0 border-b-4 border-[#11150f] bg-linear-to-b from-[#49523a] to-[#282e22] shadow-[inset_0_1px_#7c8660,0_5px_14px_#0006]">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-3 py-2 sm:px-5">
-        <div className="order-1 flex items-center gap-2.5"><span className="grid size-11 shrink-0 place-items-center rounded-[9px] border-2 border-[#17170e] bg-linear-to-b from-[#ffdf77] to-[#bf7e24] text-[#46280b] shadow-[inset_0_2px_#fff0b1,0_2px_#12150e]"><Icon path="m3 7 5 4 4-7 4 7 5-4-2 11H5zM6 21h12" /></span><div><h1 className="font-game text-lg leading-tight text-[#ffebba] [text-shadow:0_2px_#13150e]">Statecraft</h1><p className="text-sm font-bold text-[#e6eed8]">{done ? `Final score · ${finalScore}/100` : `Round ${round} / ${disasters.length} · ${nextDisasterCountdown}`}</p></div></div>
+        <div className="order-1 flex items-center gap-2.5"><span className="grid size-11 shrink-0 place-items-center rounded-[9px] border-2 border-[#17170e] bg-linear-to-b from-[#ffdf77] to-[#bf7e24] text-[#46280b] shadow-[inset_0_2px_#fff0b1,0_2px_#12150e]"><Icon path="m3 7 5 4 4-7 4 7 5-4-2 11H5zM6 21h12" /></span><div><h1 className="font-game text-lg leading-tight text-[#ffebba] [text-shadow:0_2px_#13150e]">State CapaCity</h1><p className="text-sm font-bold text-[#e6eed8]">{done ? `Final score · ${finalScore}/100` : `Round ${round} / ${disasters.length} · ${nextDisasterCountdown}`}</p></div></div>
         <div className="order-3 grid w-full grid-cols-2 gap-2 sm:grid-cols-5 lg:order-2 lg:w-auto lg:flex-1">
           {[
             { label: 'Revenue', value: formatDollars(stateFunds), color: '#ffd465', path: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zm0 4v10m2-8h-3a1.5 1.5 0 0 0 0 3h2a1.5 1.5 0 0 1 0 3h-3' },
@@ -692,7 +692,7 @@ export default function App() {
               : <p className="mt-4 text-sm font-semibold text-[#4f6157]">Next disaster in {nextDisasterCountdown}. The round ends when it strikes.</p>}
           </aside>
         </div>
-        <footer className="mt-5 flex flex-wrap justify-between gap-2 border-t border-[#dbdfd5] pt-3 text-sm text-[#4f6157]"><span>Statecraft · A three-round governance simulation</span><span>Progress is kept for this session only.</span></footer>
+        <footer className="mt-5 flex flex-wrap justify-between gap-2 border-t border-[#dbdfd5] pt-3 text-sm text-[#4f6157]"><span>State CapaCity · A three-round governance simulation</span><span>Progress is kept for this session only.</span></footer>
       </main>
     </dialog>
     <dialog ref={revenuePanel} aria-label="Revenue policy" className="fixed inset-x-0 top-3 mx-auto max-h-[calc(100dvh-24px)] w-[calc(100%-24px)] max-w-[640px] overflow-y-auto rounded-xl border-2 border-[#272111] bg-[#f6edda] text-[#192c26] shadow-[0_12px_40px_#0009] backdrop:bg-black/55">

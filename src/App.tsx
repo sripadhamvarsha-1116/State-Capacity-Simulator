@@ -648,7 +648,7 @@ export default function App() {
     </dialog>
     <dialog ref={panel} aria-label={done ? 'Term results' : 'Governance policies'} className={`fixed inset-0 m-auto max-h-[calc(100dvh-16px)] w-[calc(100%-16px)] overflow-y-auto rounded-xl border-4 border-[#171c14] text-[#192c26] shadow-[8px_8px_0_#11150f,0_12px_40px_#0009] backdrop:bg-black/70 ${done ? 'max-w-[1120px] bg-[#17251f]' : 'max-w-[1000px] bg-[#f6edda]'}`}>
       <main className="mx-auto px-4 pt-4 pb-5 sm:px-6">
-        <div className="mb-3 flex justify-end"><button type="button" autoFocus onClick={() => panel.current?.close()} className="min-h-11 rounded-lg border-2 border-[#674925] bg-[#ffe091] px-4 font-game text-sm text-[#3a280e]">Close <span aria-hidden="true">×</span></button></div>
+        <div className="mb-3 flex justify-end"><button type="button" autoFocus onClick={() => panel.current?.close()} className="min-h-11 border-4 border-[#171c14] bg-[#ffd465] px-4 font-game text-sm text-[#3a280e] shadow-[4px_4px_0_#11150f] hover:translate-x-px hover:translate-y-px hover:shadow-[2px_2px_0_#11150f]">Close <span aria-hidden="true">×</span></button></div>
         {done && <section aria-labelledby="results-heading" className="overflow-hidden border-4 border-[#11150f] bg-[#263a2d] text-[#fff3dd] shadow-[inset_0_0_0_3px_#536345]">
           <div className="border-b-4 border-[#11150f] bg-[#3f533b] px-5 py-5 sm:px-8">
             <p className="font-sans font-semibold text-xs font-bold tracking-[.22em] text-[#ffd465] uppercase">Term complete · final transmission</p>
@@ -686,6 +686,7 @@ export default function App() {
               ['FINAL CAPACITY', `${finalScore}/100`, '#ffd465'],
             ].map(([label, value, color]) => <div key={label} className="border-2 border-[#536345] bg-[#17251f] p-3 shadow-[3px_3px_0_#11150f]"><p className="font-sans font-semibold text-[9px] leading-tight text-[#91b58b]">{label}</p><p className="mt-2 break-words font-game text-xl leading-none" style={{ color }}>{value}</p></div>)}
           </div>
+          {done && <div className="px-4 pb-5 sm:px-6"><button type="button" onClick={restartTerm} className="flex min-h-12 w-full items-center justify-between border-4 border-[#11150f] bg-[#ffd465] px-5 font-game text-lg text-[#362009] shadow-[5px_5px_0_#11150f] hover:translate-x-px hover:translate-y-px hover:shadow-[3px_3px_0_#11150f]"><span>Start a new term</span><span aria-hidden="true">→</span></button></div>}
         </section>}
         {done && <section aria-labelledby="term-review-heading" className="mt-4 border-4 border-[#11150f] bg-[#263a2d] p-4 text-[#fff3dd] shadow-[inset_0_0_0_3px_#536345] sm:p-6">
           <p className="font-sans font-semibold text-[10px] tracking-[.18em] text-[#91b58b] uppercase">Term in review</p>
@@ -706,7 +707,6 @@ export default function App() {
           </div>
           <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t-2 border-[#536345] pt-4">
             <p className="text-sm text-[#d7e1c9]">Final state capacity <span className="ml-2 font-game text-2xl text-[#ffd465]">{finalScore}</span><span className="text-[#d7e1c9]"> / 100</span></p>
-            <button type="button" onClick={restartTerm} className="flex min-h-11 items-center gap-3 rounded-lg border-2 border-[#674925] bg-linear-to-b from-[#ffe17b] to-[#e5a52e] px-5 font-game text-sm text-[#362009] shadow-[3px_3px_0_#11150f] hover:brightness-105"><span>Start a new term</span><span aria-hidden="true">→</span></button>
           </div>
         </section>}
         {!done && <>
